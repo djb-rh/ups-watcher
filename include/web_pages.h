@@ -23,7 +23,7 @@ label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}form .row{
 
 static const char PAGE_INDEX[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>UPS Watcher</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><h1>UPS Watcher</h1><nav><a class="on" href="/">Status</a><a href="/watcher">Watcher</a><a href="/hid">HID</a><a href="/config">Settings</a><a href="/update">Update</a></nav></header>
+<header><h1>UPS Watcher</h1><nav><a class="on" href="/">Status</a><a href="/watcher">Watcher</a><a href="/bench">Bench</a><a href="/hid">HID</a><a href="/config">Settings</a><a href="/update">Update</a></nav></header>
 <main>
 <div class="grid">
  <div class="card"><h2>UPS status</h2><div id="st" class="big">…</div><div id="model" class="small"></div><div id="alarm" class="small" style="color:var(--bad)"></div></div>
@@ -48,7 +48,7 @@ async function cmd(c){var r=await fetch('/api/instcmd?cmd='+c,{method:'POST'});d
 async function tick(){try{var r=await fetch('/api/status');var d=await r.json();var v=d.vars||{};var st=v['ups.status']||'';
 var e=document.getElementById('st');e.textContent=words(st);e.innerHTML='<span class="badge '+cls(st)+'">'+st+'</span> '+words(st);
 document.getElementById('model').textContent=(v['ups.mfr']||'')+' '+(v['ups.model']||'')+(v['ups.serial']?' · S/N '+v['ups.serial']:'');
-document.getElementById('alarm').textContent=v['ups.alarm']||'';
+document.getElementById('alarm').innerHTML=(d.watcher.bench?'<a href="/bench">Bench test running: '+d.watcher.bench+'</a> ':'')+(v['ups.alarm']||'');
 document.getElementById('chg').textContent=v['battery.charge']||'–';document.getElementById('chgbar').style.width=(v['battery.charge']||0)+'%';
 document.getElementById('rt').textContent=fmtRt(v['battery.runtime']);document.getElementById('bv').textContent=v['battery.voltage']?v['battery.voltage']+' V battery':'';
 document.getElementById('load').textContent=v['ups.load']||'–';var nom=+v['ups.realpower.nominal'];document.getElementById('watts').textContent=(nom&&v['ups.load'])?'≈ '+Math.round(nom*v['ups.load']/100)+' W of '+nom+' W':'';
@@ -66,7 +66,7 @@ tick();setInterval(tick,2000);
 
 static const char PAGE_WATCHER[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>UPS Watcher · device status</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a class="on" href="/watcher">Watcher</a><a href="/hid">HID</a><a href="/config">Settings</a><a href="/update">Update</a></nav></header>
+<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a class="on" href="/watcher">Watcher</a><a href="/bench">Bench</a><a href="/hid">HID</a><a href="/config">Settings</a><a href="/update">Update</a></nav></header>
 <main>
 <div class="grid">
  <div class="card"><h2>Power</h2><div id="pw" class="big">…</div><div class="small" id="pwsub"></div><div class="small" id="pwlost" style="color:var(--warn)"></div><div class="btns"><button type="button" class="danger" onclick="poff()">Power off</button><span class="small" id="poffres"></span></div></div>
@@ -123,7 +123,7 @@ tick();setInterval(tick,2000);
 
 static const char PAGE_CONFIG[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>UPS Watcher settings</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a href="/watcher">Watcher</a><a href="/hid">HID</a><a class="on" href="/config">Settings</a><a href="/update">Update</a></nav></header>
+<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a href="/watcher">Watcher</a><a href="/bench">Bench</a><a href="/hid">HID</a><a class="on" href="/config">Settings</a><a href="/update">Update</a></nav></header>
 <main><form method="post" action="/api/config" id="f">
 <div class="card"><h2>Wi-Fi</h2>
 <label>Network</label><input name="wifi_ssid" id="ssid" autocomplete="off">
@@ -156,7 +156,7 @@ load();
 
 static const char PAGE_UPDATE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>UPS Watcher update</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a href="/watcher">Watcher</a><a href="/hid">HID</a><a href="/config">Settings</a><a class="on" href="/update">Update</a></nav></header>
+<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a href="/watcher">Watcher</a><a href="/bench">Bench</a><a href="/hid">HID</a><a href="/config">Settings</a><a class="on" href="/update">Update</a></nav></header>
 <main><div class="card"><h2>Firmware update</h2><p class="small">Upload <code>firmware.bin</code> built with <code>pio run -e app</code>. The device reboots when done.</p>
 <form method="post" action="/update" enctype="multipart/form-data"><input type="file" name="fw" accept=".bin"><div class="btns"><input type="submit" value="Flash"></div></form>
 <p class="small" id="ver"></p></div></main>
@@ -165,7 +165,7 @@ static const char PAGE_UPDATE[] PROGMEM = R"HTML(<!doctype html><html><head><met
 
 static const char PAGE_HID[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>UPS Watcher HID</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a href="/watcher">Watcher</a><a class="on" href="/hid">HID</a><a href="/config">Settings</a><a href="/update">Update</a></nav></header>
+<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a href="/watcher">Watcher</a><a href="/bench">Bench</a><a class="on" href="/hid">HID</a><a href="/config">Settings</a><a href="/update">Update</a></nav></header>
 <main><div class="card"><h2>Device</h2><div id="dev" class="small"></div></div>
 <div class="card" style="margin-top:14px"><h2>Feature reports being polled</h2><table id="reps"><tr><th>ID</th><th>Bytes</th><th>Raw</th><th>Age</th><th>Fails</th></tr></table></div>
 <div class="card" style="margin-top:14px"><h2>Parsed report descriptor</h2><table id="fields"><tr><th>RID</th><th>T</th><th>Off</th><th>Bits</th><th>Logical</th><th>Unit</th><th>Exp</th><th>Path</th></tr></table></div>
@@ -175,4 +175,109 @@ fetch('/api/hid').then(r=>r.json()).then(d=>{document.getElementById('dev').text
 var t=document.getElementById('reps');d.reports.forEach(function(r){t.innerHTML+='<tr><td>'+r.id+'</td><td>'+r.len+'</td><td class="v">'+r.raw+'</td><td>'+(r.ok?r.age+' s':'–')+'</td><td>'+r.fails+'</td></tr>'});
 var f=document.getElementById('fields');d.fields.forEach(function(x){f.innerHTML+='<tr><td>'+x.rid+'</td><td>'+x.t+'</td><td>'+x.off+'</td><td>'+x.bits+'</td><td>'+x.lmin+'..'+x.lmax+'</td><td>'+x.unit+'</td><td>'+x.exp+'</td><td class="v">'+x.path+'</td></tr>'});
 document.getElementById('raw').textContent=d.raw;});
+</script></body></html>)HTML";
+
+static const char PAGE_BENCH[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UPS Watcher · bench test</title><link rel="stylesheet" href="/style.css">
+<style>.kv td{padding:3px 6px}.kv td.k{width:46%}canvas{width:100%;height:280px;display:block}.legend span{margin-right:14px;font-size:13px}.legend i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}
+.warnbox{border:1px solid rgba(241,196,15,.4);background:rgba(241,196,15,.08);border-radius:8px;padding:10px;font-size:13px;margin-bottom:14px}#res td{font-size:13px}</style></head><body>
+<header><h1>UPS Watcher</h1><nav><a href="/">Status</a><a href="/watcher">Watcher</a><a class="on" href="/bench">Bench</a><a href="/hid">HID</a><a href="/config">Settings</a><a href="/update">Update</a></nav></header>
+<main>
+<div class="warnbox"><b>Bench use only.</b> A test switches off the wall power to this UPS. Power the Watcher from a different outlet (not from this UPS),
+and remember NUT clients see a real power failure: an <code>upsmon</code> watching this UPS will shut its host down at low battery.
+While wall power is off the input plug runs a failsafe timer, so it switches itself back on even if the Watcher dies.</div>
+<div class="grid">
+ <div class="card"><h2>Test</h2><div id="ph" class="big">…</div><div class="small" id="phsub"></div><div id="verd" style="margin-top:8px"></div>
+  <div class="btns"><button id="abort" class="danger" onclick="abortTest()" style="display:none">Abort test</button></div><div class="small" id="msg" style="color:var(--warn)"></div></div>
+ <div class="card"><h2>UPS now</h2><table class="kv" id="ups"></table></div>
+ <div class="card"><h2>Plugs</h2><table class="kv" id="plugs"></table>
+  <div class="btns"><button class="sec" onclick="plug(1,1)">Load on</button><button class="sec" onclick="plug(1,0)">Load off</button><button class="sec" onclick="plug(0,1)">Wall power on</button><button class="sec" onclick="plug(0,0)">Wall power off</button></div></div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Run <span class="small" id="runinfo"></span> <a class="small" href="/api/bench/log.csv">CSV ↓</a></h2>
+ <canvas id="cv"></canvas>
+ <div class="legend small"><span><i style="background:#4ea1ff"></i>battery V</span><span><i style="background:#2ecc71"></i>charge %</span><span><i style="background:#f39c12"></i>load W</span><span><i style="background:rgba(241,196,15,.35);height:10px"></i>on battery</span><span><i style="background:rgba(231,76,60,.35);height:10px"></i>UPS dead</span></div>
+ <table class="kv" id="rk" style="margin-top:10px"></table></div>
+<div class="grid" style="margin-top:14px">
+ <div class="card"><h2>New test</h2><form id="f" onsubmit="startTest(event)">
+  <label>Mode</label><select name="mode" id="mode" onchange="modeUi()"><option value="timed">Timed: run on battery for a set time</option><option value="to_death">Run until the UPS dies, then check it comes back</option></select>
+  <div class="row"><div id="durw"><label>Time on battery (min)</label><input name="duration_min" id="duration_min" type="number" min="1" step="1"></div>
+   <div><label>Wall power stays off after death (min)</label><input name="rest_min" id="rest_min" type="number" min="0" step="1"></div></div>
+  <div class="row"><div><label>Give up waiting for it to come back (min)</label><input name="return_min" id="return_min" type="number" min="1" step="1"></div>
+   <div><label>Never stay on battery longer than (h)</label><input name="max_h" id="max_h" type="number" min="0.1" step="0.1"></div></div>
+  <div class="row"><div><label>Keep logging the recharge (min)</label><input name="recharge_min" id="recharge_min" type="number" min="0" step="1"></div>
+   <div><label>Sample every (s)</label><input name="sample_s" id="sample_s" type="number" min="2" max="60" step="1"></div></div>
+  <div class="row"><div><label>Minimum charge to start (%)</label><input name="min_charge" id="min_charge" type="number" min="0" max="100" step="1"></div><div></div></div>
+  <div class="btns"><input type="submit" id="startb" value="Start test"></div></form>
+  <div class="small" style="margin-top:8px">Timed: a battery-health run. Compare the energy delivered and the voltage curve between runs at the same load.
+  Until it dies: when it shuts down the Watcher waits the set time, restores wall power, and checks the UPS reappears on USB and powers the load plug again.</div></div>
+ <div class="card"><h2>Plug addresses</h2><form onsubmit="savePlugs(event)">
+  <label>Input plug: wall → UPS (IP or host[:port])</label><input name="in" id="pin" placeholder="e.g. 10.0.1.50">
+  <label>Output plug: UPS → test load (optional)</label><input name="out" id="pout" placeholder="e.g. 10.0.1.51">
+  <div class="btns"><input type="submit" value="Save"></div></form>
+  <div class="small" style="margin-top:8px">Shelly Gen1 or Gen2+ plugs with no password on their local web API. The output plug is powered by the UPS, so it
+  drops off Wi-Fi when the UPS output dies and comes back when the output returns; that is how "did the output come back" is judged.
+  Without it only the USB connection is checked.</div></div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Results</h2><div style="overflow-x:auto"><table id="res"></table></div>
+ <div class="btns"><button class="sec" onclick="clearRes()">Clear results and log</button></div></div>
+</main>
+<script>
+var rows=[],lastPhase=null,cfgLoaded=false,fetching=false;
+function $(i){return document.getElementById(i)}
+function dur(s){if(s==null||s<0)return'–';s=Math.round(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?h+'h '+(m<10?'0':'')+m+'m':m?m+'m '+(x<10?'0':'')+x+'s':x+'s'}
+function n(v,d,u){return v==null||v===''||v<0?'–':(+v).toFixed(d)+(u||'')}
+function esc(s){return String(s==null?'':s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function vcls(v){return v=='PASS'?'ok':v=='FAIL'||v=='ERROR'?'bad':v=='ABORTED'?'warn':'mut'}
+function modeUi(){$('durw').style.visibility=$('mode').value=='timed'?'visible':'hidden'}
+async function post(url,body){var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body||''});var t=await r.text();$('msg').textContent=r.ok?'':t;return r.ok}
+async function startTest(e){e.preventDefault();if(!confirm('Switch off wall power to this UPS and start the test?'))return;await post('/api/bench/start',new URLSearchParams(new FormData($('f'))).toString());tick()}
+async function abortTest(){if(confirm('Abort the test and switch wall power back on?')){await post('/api/bench/abort');tick()}}
+async function plug(i,on){if(i==0&&!on&&!confirm('Cut wall power to the UPS by hand? It will run on battery until you switch it back on.'))return;await post('/api/bench/plug','id='+i+'&on='+on);setTimeout(tick,800)}
+async function clearRes(){if(confirm('Delete every stored bench result and the last run log?')){await post('/api/bench/clear');rows=[];loadResults();tick()}}
+async function savePlugs(e){e.preventDefault();await post('/api/bench/plugs',new URLSearchParams(new FormData(e.target)).toString());setTimeout(tick,1500)}
+function plugRow(name,p){if(!p.configured)return'<tr><td class="k">'+name+'</td><td class="small">not configured</td></tr>';
+ var s=p.reachable?('<span class="badge '+(p.on?'ok':'mut')+'">'+(p.on?'ON':'OFF')+'</span> '+n(p.watts,1,' W')+(p.volts!=null?' · '+n(p.volts,1,' V'):'')):'<span class="badge bad">no answer</span>';
+ return '<tr><td class="k">'+name+'</td><td>'+s+'<div class="small">'+esc(p.host)+(p.gen?' · Gen'+p.gen+' '+esc(p.model):'')+(p.err?' · '+esc(p.err):'')+(p.pending?' · sending…':'')+'</div></td></tr>'}
+function rkRows(r){if(!r)return'';var t=[['Load (on line)',n(r.base_out_w,1,' W')+(r.base_in_w!=null?' · UPS drew '+n(r.base_in_w,1,' W'):'')],['Battery before',n(r.base_charge,0,'%')+' · '+n(r.base_batt_v,1,' V')+' · UPS estimate '+dur(r.base_runtime_s)],
+ ['Transfer to battery',r.ob_s>0?r.transfer_s+' s':'–'],['Time on battery',dur(r.ob_s)],['Low battery after',dur(r.lb_s)],['UPS runtime estimate after transfer',dur(r.est_runtime_s)],
+ ['Voltage drop at transfer',n(r.sag_v,2,' V')],['Battery at the end',n(r.end_charge,0,'%')+' · '+n(r.end_batt_v,1,' V')+' (min '+n(r.min_batt_v,1,' V')+')'],
+ ['Energy to the load',n(r.energy_wh,1,' Wh')+(r.avg_w?' · avg '+n(r.avg_w,1,' W'):'')],['Died',r.died?'yes: '+esc(r.death_by):'no'],
+ ['Back on USB after power returned',r.usb_back_s!=null?r.usb_back_s+' s':'–'],['Output back after power returned',r.out_back_s!=null?r.out_back_s+' s':'–']];
+ return t.map(function(x){return'<tr><td class="k">'+x[0]+'</td><td>'+x[1]+'</td></tr>'}).join('')}
+function fillCfg(c){if(cfgLoaded)return;cfgLoaded=true;$('mode').value=c.mode;$('duration_min').value=Math.round(c.duration_s/60);$('rest_min').value=Math.round(c.rest_s/60);
+ $('return_min').value=Math.round(c.return_timeout_s/60);$('max_h').value=(c.max_ob_s/3600).toFixed(1);$('recharge_min').value=Math.round(c.recharge_log_s/60);$('sample_s').value=c.sample_s;$('min_charge').value=c.min_start_charge;modeUi()}
+async function loadSamples(stored){if(fetching)return;if(stored<rows.length)rows=[];if(stored==rows.length){draw();return}fetching=true;
+ try{var r=await fetch('/api/bench/samples?from='+rows.length);var t=await r.text();t.split('\n').forEach(function(l){if(!l)return;var a=l.split(',');rows.push(a.map(function(x,i){return i==1?x:x===''?null:+x}))})}catch(e){}
+ fetching=false;draw()}
+function draw(){var c=$('cv'),W=c.clientWidth,H=c.clientHeight,dpr=window.devicePixelRatio||1;c.width=W*dpr;c.height=H*dpr;var g=c.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
+ var L=44,R=44,T=10,B=24,pw=W-L-R,ph=H-T-B;g.font='11px -apple-system,Segoe UI,sans-serif';g.fillStyle='#8b93a7';
+ if(rows.length<2){g.fillText(rows.length?'collecting…':'no run logged yet',L,T+20);return}
+ var t1=rows[rows.length-1][0]||1,vs=rows.map(function(r){return r[9]}).filter(function(v){return v!=null}),ws=rows.map(function(r){return r[13]}).filter(function(v){return v!=null});
+ var vmin=Math.min.apply(null,vs.length?vs:[10]),vmax=Math.max.apply(null,vs.length?vs:[14]);if(vmax-vmin<1){vmin-=.5;vmax+=.5}vmin=Math.floor(vmin*2)/2;vmax=Math.ceil(vmax*2)/2;
+ var wmax=Math.max.apply(null,ws.length?ws:[1]);wmax=Math.max(10,Math.ceil(wmax*1.15/10)*10);
+ function X(t){return L+pw*t/t1}
+ for(var i=1;i<rows.length;i++){var a=rows[i-1],ob=a[4]==1,dead=!a[2]&&!a[7];if(ob||dead){g.fillStyle=dead?'rgba(231,76,60,.22)':'rgba(241,196,15,.14)';g.fillRect(X(a[0]),T,Math.max(1,X(rows[i][0])-X(a[0])),ph)}}
+ g.strokeStyle='#262b36';g.lineWidth=1;g.fillStyle='#8b93a7';
+ for(var k=0;k<=4;k++){var y=T+ph*k/4;g.beginPath();g.moveTo(L,y);g.lineTo(L+pw,y);g.stroke();g.textAlign='right';g.fillText((vmax-(vmax-vmin)*k/4).toFixed(1)+'V',L-4,y+4);g.textAlign='left';g.fillText(Math.round(100-25*k)+'%',L+pw+4,y+4)}
+ g.textAlign='center';for(var k=0;k<=5;k++){g.fillText(dur(t1*k/5),L+pw*k/5,H-6)}
+ function line(idx,col,lo,hi,w){g.strokeStyle=col;g.lineWidth=w;g.beginPath();var pen=false;rows.forEach(function(r){var v=r[idx];if(v==null){pen=false;return}var y=T+ph*(1-(v-lo)/(hi-lo));if(pen)g.lineTo(X(r[0]),y);else g.moveTo(X(r[0]),y);pen=true});g.stroke()}
+ line(13,'#f39c12',0,wmax,1.2);line(8,'#2ecc71',0,100,1.8);line(9,'#4ea1ff',vmin,vmax,2);
+ g.fillStyle='#f39c12';g.textAlign='left';g.fillText('load axis 0–'+wmax+' W',L+4,T+12)}
+async function loadResults(){try{var r=await fetch('/api/bench/results');var a=await r.json();
+ var h='<tr><th>Started</th><th>Mode</th><th>Verdict</th><th>On battery</th><th>Load</th><th>Energy</th><th>LB after</th><th>Est. runtime</th><th>Drop</th><th>Back (out/USB)</th><th>Details</th></tr>';
+ a.reverse().forEach(function(r){var d=r.start?new Date(r.start*1000).toLocaleString():'–';h+='<tr><td>'+d+'</td><td>'+(r.mode=='timed'?'timed '+dur(r.duration_s):'to death')+'</td><td><span class="badge '+vcls(r.verdict)+'">'+r.verdict+'</span></td><td>'+dur(r.ob_s)+'</td><td>'+n(r.base_out_w,0,' W')+'</td><td>'+n(r.energy_wh,1,' Wh')+'</td><td>'+dur(r.lb_s)+'</td><td>'+dur(r.est_runtime_s)+'</td><td>'+n(r.sag_v,2,' V')+'</td><td>'+(r.died?(r.out_back_s!=null?r.out_back_s+'s':'–')+' / '+(r.usb_back_s!=null?r.usb_back_s+'s':'–'):'')+'</td><td class="small">'+esc(r.reason)+'</td></tr>'});
+ $('res').innerHTML=a.length?h:'<tr><td class="small">No tests yet.</td></tr>'}catch(e){}}
+async function tick(){try{var r=await fetch('/api/bench');var d=await r.json();fillCfg(d.cfg);
+ $('ph').innerHTML='<span class="badge '+(d.active?(d.phase_id>=3&&d.phase_id<=4?'bad':'warn'):'mut')+'">'+esc(d.phase)+'</span>';
+ $('phsub').textContent=d.active?('running '+dur(d.elapsed_s)+' · this phase '+dur(d.phase_s)+(d.phase_id>=2&&d.phase_id<=4?' · input failsafe '+dur(d.failsafe_s):'')):'';
+ var res=d.result;$('verd').innerHTML=res&&res.verdict?'<span class="badge '+vcls(res.verdict)+'">'+res.verdict+'</span> '+esc(res.reason):'';
+ $('abort').style.display=d.active?'':'none';$('startb').disabled=d.active;
+ var u=d.ups||{};$('ups').innerHTML=[['Status',u.connected?esc(u.status||'?'):'<span class="badge bad">not on USB</span>'],['Model',esc((u.model||'')+(u.serial?' · '+u.serial:''))],['Charge',n(u.charge,0,'%')],['Battery',n(u.batt_v,1,' V')],['Runtime estimate',dur(u.runtime_s)],['Load',n(u.load_pct,0,'%')],['Input',n(u.input_v,1,' V')]].map(function(x){return'<tr><td class="k">'+x[0]+'</td><td>'+x[1]+'</td></tr>'}).join('');
+ $('plugs').innerHTML=plugRow('Input (wall → UPS)',d.plugs[0])+plugRow('Output (UPS → load)',d.plugs[1]);
+ if(document.activeElement!=$('pin')&&document.activeElement!=$('pout')){$('pin').value=d.plugs[0].host;$('pout').value=d.plugs[1].host}
+ $('rk').innerHTML=rkRows(res);$('runinfo').textContent=d.stored_samples?d.stored_samples+' samples':'';
+ loadSamples(d.stored_samples);
+ if(lastPhase!==null&&lastPhase!=d.phase_id&&(d.phase_id==7||d.phase_id==6))loadResults();lastPhase=d.phase_id;
+}catch(e){$('ph').textContent='offline?'}}
+loadResults();tick();setInterval(tick,3000);window.addEventListener('resize',draw);
 </script></body></html>)HTML";

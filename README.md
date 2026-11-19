@@ -140,6 +140,60 @@ Extra variables beyond the NUT standard set: `watcher.power`,
 discharging), `watcher.uptime`, `watcher.ups.lastseen`,
 `input.transfer.reason` (APC's last transfer cause).
 
+## Bench testing a UPS
+
+The **Bench** page runs a UPS on battery and judges it, using two Shelly
+smart plugs on the same network (Gen1 or Gen2+, no password on their local
+API):
+
+* **Input plug**: wall outlet → UPS input. Switching it off is the power cut.
+* **Output plug** (optional): UPS output → a test load (a lamp, a small
+  heater on low). It measures the load in watts, and because it is powered by
+  the UPS it drops off Wi-Fi when the UPS output dies and comes back when the
+  output does. That is how the tester tells "the UPS came back" from "the
+  UPS's USB came back but its outlets stayed dead".
+
+**Power the Watcher from somewhere else**, not from the UPS under test, and
+keep NUT clients away from it: they see a real power failure, and `upsmon`
+will shut its host down at low battery.
+
+Two kinds of test:
+
+* **Timed**: run on battery for a set time, then restore wall power. A
+  battery-health run: compare energy delivered (Wh), the voltage curve, the
+  voltage drop at the transfer and the UPS's own runtime estimate between
+  runs at the same load.
+* **Until it dies**: run until the UPS shuts down, keep wall power off for a
+  set time, switch it back on, and check that the UPS reappears on USB *and*
+  powers the load again within a timeout. A UPS that wakes up on USB but
+  leaves its outlets off is a FAIL ("output stayed off").
+
+Each run logs a sample every few seconds (charge, battery voltage, runtime
+estimate, load, plug watts and volts) to flash; the page charts it live and
+`/api/bench/log.csv` downloads it. The last 20 results are kept.
+
+Safety: while wall power is off the input plug runs its own timer
+(Shelly `toggle_after` / `timer`) set a little past the longest the test can
+need, so it switches itself back on even if the Watcher dies. If the Watcher
+restarts mid-test it switches wall power back on at boot and records the run
+as interrupted. Abort always restores wall power. A test refuses to start
+below a minimum charge (90% by default) and never stays on battery longer
+than a set maximum (4 h by default).
+
+APC's own self-tests are no substitute: the quick test lasts seconds, and the
+deep test (`test.battery.start.deep`, experimental on Back-UPS RS) is a
+runtime calibration that returns to line power by itself instead of running
+the battery flat. Over USB this Back-UPS RS 700G offers no per-outlet
+switching; its master/controlled outlets switch themselves by load.
+
+API: `GET /api/bench` (state, plugs, current result), `GET /api/bench/samples?from=N`
+(CSV rows from N), `GET /api/bench/log.csv`, `GET /api/bench/results`;
+`POST /api/bench/start` (`mode`=timed|to_death, `duration_min`, `rest_min`,
+`return_min`, `max_h`, `recharge_min`, `sample_s`, `min_charge`),
+`/api/bench/abort`, `/api/bench/clear`, `/api/bench/plug` (`id`=0 input|1 output, `on`=0|1),
+`/api/bench/plugs` (`in`, `out` hosts). The sequencer is `src/common/bench.cpp`
+(plain C++, covered by `test/test_bench`), the plug client `src/app/shelly.cpp`.
+
 ## Web UI
 
 * `/` live status, all NUT variables, recent events, beeper / self-test buttons
@@ -147,9 +201,10 @@ discharging), `watcher.uptime`, `watcher.ups.lastseen`,
   full), Wi-Fi (SSID, signal, channel, addresses, MAC), NUT server and connected
   clients, USB host and UPS identity, chip / heap / flash / reset reason
 * `/hid` the raw and parsed HID report descriptor and every polled report
+* `/bench` the bench tester (see above)
 * `/config` settings (Wi-Fi, NUT, display, time zone, simulator)
 * `/update` firmware upload
-* JSON: `/api/status`, `/api/hid`, `/api/config`, `/api/events`
+* JSON: `/api/status`, `/api/hid`, `/api/config`, `/api/events`, `/api/bench`
 
 Set a *Web UI password* in Settings to protect the configuration pages (user
 `admin`). A **simulated UPS** can be enabled for testing NUT clients without a

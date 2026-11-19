@@ -1,0 +1,260 @@
+// Bench sequencer against a simulated UPS + two plugs: pio test -e native
+#include <unity.h>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
+#include "bench.h"
+
+using namespace bench;
+
+void setUp() {}
+void tearDown() {}
+
+// A crude UPS on a bench: the input plug feeds it, the output plug sits
+// between it and a 60 W load and dies with the UPS output.
+struct World : IO {
+  // knobs
+  bool transfers = true;          // goes on battery when wall power goes
+  bool output_returns = true;     // output comes back after a dead-flat shutdown
+  bool drops_at_once = false;     // battery can't take the load at all
+  float drain_per_s = 0.1f;       // % per second on battery
+  int usb_delay_s = 4, out_delay_s = 3, plug_boot_s = 8;
+  float load_w = 60;
+
+  // state
+  uint32_t t = 0;                 // seconds
+  bool in_on = true, out_relay = true;
+  float charge = 100;
+  bool dead = false, output_alive = true;
+  int power_back_at = -1;
+  int out_alive_since = -100;
+  uint32_t last_failsafe = 0;
+
+  std::vector<std::string> events;
+  std::vector<Sample> samples;
+  bool done = false;
+  Result res;
+  int set_in_on = 0, set_in_off = 0;
+
+  void set_plug(PlugId id, bool on, uint32_t failsafe_s) override {
+    if (id == PLUG_IN) { in_on = on; on ? set_in_on++ : set_in_off++; if (!on) last_failsafe = failsafe_s; }
+    else out_relay = on;
+  }
+  void sample(const Sample& s) override { samples.push_back(s); }
+  void event(const char* m) override { events.push_back(m); }
+  void finished(const Result& r) override { done = true; res = r; }
+
+  void step() {
+    t++;
+    if (in_on) {
+      if (dead) {
+        if (power_back_at < 0) power_back_at = t;
+        if (output_returns && (int)t - power_back_at >= out_delay_s && !output_alive) { output_alive = true; out_alive_since = t; }
+        if ((int)t - power_back_at >= usb_delay_s) dead = false;  // logic board back
+      }
+      if (!dead && charge < 100) charge += 0.05f;
+    } else {
+      power_back_at = -1;
+      if (!transfers) return;
+      if (drops_at_once && !dead) { dead = true; output_alive = false; charge = 0; }
+      if (!dead) {
+        charge -= drain_per_s;
+        if (charge <= 0) { charge = 0; dead = true; output_alive = false; }
+      }
+    }
+  }
+
+  Input snap() const {
+    Input in;
+    in.now_ms = t * 1000;
+    in.epoch = 1700000000 + t;
+    in.ups_connected = !dead;
+    in.ups_data_ok = !dead;
+    bool online = in_on || !transfers;
+    in.online = !dead && online;
+    in.on_battery = !dead && !online;
+    in.low_batt = in.on_battery && charge < 10;
+    in.charge = dead ? -1 : charge;
+    in.batt_v = dead ? -1 : 11.0f + 0.025f * charge + (online ? 0.6f : 0);
+    in.runtime_s = dead ? -1 : charge * 30;
+    in.load_pct = 14;
+    in.in.configured = true; in.in.reachable = true; in.in.on = in_on;
+    in.in.watts = in_on ? (dead ? 0 : load_w + 8) : 0;
+    in.in.volts = 121;
+    in.out.configured = true;
+    in.out.reachable = output_alive && (int)t - out_alive_since >= plug_boot_s;
+    in.out.on = out_relay;
+    in.out.watts = in.out.reachable && out_relay ? load_w : 0;
+    in.out.volts = in.out.reachable ? 120 : NAN;
+    return in;
+  }
+
+  // Runs until finished or the time limit; returns the final phase.
+  Phase run(Sequencer& sq, uint32_t limit_s) {
+    for (uint32_t i = 0; i < limit_s && !done; ++i) { step(); sq.tick(snap(), *this); }
+    return sq.phase();
+  }
+};
+
+static Config quick_cfg(Mode m) {
+  Config c;
+  c.mode = m;
+  c.duration_s = 300;
+  c.rest_s = 60;
+  c.return_timeout_s = 120;
+  c.recharge_log_s = 30;
+  c.settle_s = 10;
+  return c;
+}
+
+static bool has_event(const World& w, const char* needle) {
+  for (auto& e : w.events) if (e.find(needle) != std::string::npos) return true;
+  return false;
+}
+
+void test_to_death_pass() {
+  World w;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TO_DEATH), w.snap(), w, why, sizeof why), why);
+  sq.tick(w.snap(), w);
+  TEST_ASSERT_EQUAL(Phase::DONE, w.run(sq, 3000));
+  TEST_ASSERT_EQUAL(Verdict::PASS, w.res.verdict);
+  TEST_ASSERT_TRUE(w.res.died);
+  TEST_ASSERT_INT_WITHIN(15, 1000, w.res.ob_s);                     // 100 % at 0.1 %/s
+  TEST_ASSERT_TRUE(w.res.lb_s > 850 && w.res.lb_s < 920);
+  TEST_ASSERT_FLOAT_WITHIN(1.5f, 60.0f * 1000 / 3600, w.res.energy_wh);  // ~16.7 Wh
+  TEST_ASSERT_FLOAT_WITHIN(2.0f, 60.0f, w.res.base_out_w);
+  TEST_ASSERT_TRUE(w.res.usb_back_s >= 3 && w.res.usb_back_s <= 6);
+  TEST_ASSERT_TRUE(w.res.out_back_s >= 10 && w.res.out_back_s <= 14);  // output delay + plug boot
+  TEST_ASSERT_TRUE(w.res.sag_v > 0);
+  TEST_ASSERT_TRUE(w.in_on);
+  TEST_ASSERT_TRUE(w.last_failsafe >= quick_cfg(Mode::TO_DEATH).max_ob_s);
+  TEST_ASSERT_TRUE(has_event(w, "LOW BATTERY"));
+  TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "came back"));
+  TEST_ASSERT_TRUE(w.samples.size() > 200);
+}
+
+void test_to_death_output_stays_off() {
+  World w;
+  w.output_returns = false;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TO_DEATH), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 4000);
+  TEST_ASSERT_EQUAL(Verdict::FAIL, w.res.verdict);
+  TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "output stayed off"));
+  TEST_ASSERT_TRUE(w.res.usb_back_s >= 0);
+  TEST_ASSERT_EQUAL(-1, w.res.out_back_s);
+  TEST_ASSERT_TRUE(w.in_on);
+}
+
+void test_timed_pass() {
+  World w;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 1000);
+  TEST_ASSERT_EQUAL(Verdict::PASS, w.res.verdict);
+  TEST_ASSERT_FALSE(w.res.died);
+  TEST_ASSERT_INT_WITHIN(2, 300, w.res.ob_s);
+  TEST_ASSERT_FLOAT_WITHIN(0.5f, 5.0f, w.res.energy_wh);  // 60 W x 5 min
+  TEST_ASSERT_FLOAT_WITHIN(1.5f, 70.0f, w.res.end_charge);
+  TEST_ASSERT_TRUE(w.res.est_runtime_s > 0);
+  TEST_ASSERT_TRUE(w.in_on);
+  TEST_ASSERT_TRUE(w.last_failsafe >= 300 && w.last_failsafe < 600);
+}
+
+void test_timed_dies_early() {
+  World w;
+  w.drain_per_s = 1.0f;  // flat in 100 s
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 1000);
+  TEST_ASSERT_EQUAL(Verdict::FAIL, w.res.verdict);
+  TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "died after"));
+  TEST_ASSERT_INT_WITHIN(5, 100, w.res.ob_s);
+}
+
+void test_no_transfer() {
+  World w;
+  w.transfers = false;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 200);
+  TEST_ASSERT_EQUAL(Verdict::FAIL, w.res.verdict);
+  TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "did not switch to battery"));
+  TEST_ASSERT_TRUE(w.in_on);
+}
+
+void test_drops_at_once() {
+  World w;
+  w.drops_at_once = true;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TO_DEATH), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 1000);
+  TEST_ASSERT_EQUAL(Verdict::FAIL, w.res.verdict);
+  TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "dropped the load"));
+  TEST_ASSERT_TRUE(w.in_on);
+}
+
+void test_refusals_and_abort() {
+  World w;
+  w.charge = 50;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_FALSE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why));
+  TEST_ASSERT_NOT_NULL(strstr(why, "below the 90%"));
+  w.charge = 100;
+  Input no_plug = w.snap();
+  no_plug.in.configured = false;
+  TEST_ASSERT_FALSE(sq.start(quick_cfg(Mode::TIMED), no_plug, w, why, sizeof why));
+
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 60);
+  TEST_ASSERT_EQUAL(Phase::ON_BATT, sq.phase());
+  TEST_ASSERT_FALSE(w.in_on);
+  sq.abort("test");
+  w.run(sq, 2);
+  TEST_ASSERT_EQUAL(Phase::DONE, sq.phase());
+  TEST_ASSERT_EQUAL(Verdict::ABORTED, w.res.verdict);
+  TEST_ASSERT_TRUE(w.in_on);
+  TEST_ASSERT_FALSE(sq.active());
+}
+
+void test_formatting() {
+  Result r;
+  r.verdict = Verdict::FAIL;
+  snprintf(r.reason, sizeof r.reason, "a \"quoted\" reason");
+  r.ob_s = 61; r.energy_wh = 2.5f; r.lb_s = -1;
+  char j[1024];
+  result_json(r, j, sizeof j);
+  TEST_ASSERT_NOT_NULL(strstr(j, "\"verdict\":\"FAIL\""));
+  TEST_ASSERT_NOT_NULL(strstr(j, "a \\\"quoted\\\" reason"));
+  TEST_ASSERT_NOT_NULL(strstr(j, "\"lb_s\":null"));
+  TEST_ASSERT_NOT_NULL(strstr(j, "\"energy_wh\":2.5"));
+  TEST_ASSERT_EQUAL('}', j[strlen(j) - 1]);
+  Sample s{};
+  s.t_s = 12; s.phase = (uint8_t)Phase::ON_BATT; s.usb = 1; s.st = 2 | 8;
+  s.charge = 88; s.batt_v = 12.4f; s.runtime_s = -1; s.load_pct = 14; s.in_w = 0; s.out_w = 60.2f; s.out_v = 119.5f;
+  char c[160];
+  sample_csv(s, c, sizeof c);
+  TEST_ASSERT_EQUAL_STRING("12,on battery,1,0,1,0,1,0,88,12.4,,14,0.0,60.2,119.5", c);
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_to_death_pass);
+  RUN_TEST(test_to_death_output_stays_off);
+  RUN_TEST(test_timed_pass);
+  RUN_TEST(test_timed_dies_early);
+  RUN_TEST(test_no_transfer);
+  RUN_TEST(test_drops_at_once);
+  RUN_TEST(test_refusals_and_abort);
+  RUN_TEST(test_formatting);
+  return UNITY_END();
+}

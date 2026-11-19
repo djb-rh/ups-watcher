@@ -18,6 +18,7 @@ struct Settings {
   bool sim = false;                   // simulated UPS when no real one is attached
   uint8_t usb_int = 35;               // MAX3421E INT GPIO (35 or 34), 0 = auto
   uint8_t usb_cs = 0;                 // MAX3421E CS GPIO (13, 5, 0=auto-scan)
+  String bench_in, bench_out;         // bench tester Shelly plugs (host or host:port), empty = none
 
   void load();
   void save() const;

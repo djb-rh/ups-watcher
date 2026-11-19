@@ -24,6 +24,8 @@ void Settings::load() {
   sim = p.getBool("sim", sim);
   usb_int = p.getUChar("usbint", usb_int);
   usb_cs = p.getUChar("usbcs", usb_cs);
+  bench_in = p.getString("benchin", bench_in);
+  bench_out = p.getString("benchout", bench_out);
   p.end();
   if (poll_s < 2) poll_s = 2;
   if (hostname.isEmpty()) hostname = "ups-watcher";
@@ -50,6 +52,8 @@ void Settings::save() const {
   p.putBool("sim", sim);
   p.putUChar("usbint", usb_int);
   p.putUChar("usbcs", usb_cs);
+  p.putString("benchin", bench_in);
+  p.putString("benchout", bench_out);
   p.end();
 }
 

@@ -15,6 +15,7 @@
 #include "web_ui.h"
 #include "display.h"
 #include "ups_hid_map.h"
+#include "bench_app.h"
 
 AppStatus app;
 static uint32_t reboot_at = 0;
@@ -564,6 +565,7 @@ void setup() {
     WiFi.mode(WIFI_STA);
     start_sta();
   }
+  bench_begin();
   webUi.begin();
   nutServer.begin(3493);
   Serial.println("[app] ready");
@@ -577,6 +579,7 @@ void loop() {
   heartbeat_task();
   ups_task();
   sim_task();
+  bench_task();
 
   nut::Config cfg;
   cfg.ups_name = settings.ups_name.c_str();

@@ -8,6 +8,7 @@
 #include <esp_system.h>
 #include "app.h"
 #include "web_pages.h"
+#include "bench_app.h"
 
 WebUi webUi;
 static WebServer server(80);
@@ -97,6 +98,7 @@ static void handle_status() {
   w["ip5306"] = ctl;
   w["usb_connected"] = upsHid.connected();
   w["sim"] = app.sim_active;
+  if (bench_active()) w["bench"] = bench_status_phase();
   w["polls"] = upsHid.poll_count();
   w["inputs"] = upsHid.input_count();
   w["nut_clients"] = nutServer.client_count();
@@ -255,6 +257,92 @@ static void handle_update_upload() {
   }
 }
 
+// ------------------------------------------------------------- bench tester
+
+static void handle_bench() {
+  JsonDocument doc;
+  bench_status_json(doc.to<JsonObject>());
+  String out;
+  serializeJson(doc, out);
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send(200, "application/json", out);
+}
+
+// Samples as CSV, streamed in chunks (a long run is a few hundred KB).
+static void stream_samples(uint32_t from, bool download) {
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.sendHeader("Cache-Control", "no-cache");
+  if (download) server.sendHeader("Content-Disposition", "attachment; filename=\"ups-bench-run.csv\"");
+  server.send(200, "text/csv", "");
+  String buf;
+  buf.reserve(1600);
+  if (download) { buf = bench::sample_csv_header(); buf += '\n'; }
+  File f = LittleFS.open(BENCH_SAMPLES, "r");
+  if (f) {
+    f.seek(from * sizeof(bench::Sample));
+    bench::Sample smp;
+    char line[160];
+    while (f.read((uint8_t*)&smp, sizeof smp) == sizeof smp) {
+      bench::sample_csv(smp, line, sizeof line);
+      buf += line;
+      buf += '\n';
+      if (buf.length() > 1400) { server.sendContent(buf); buf = ""; }
+    }
+    f.close();
+  }
+  if (buf.length()) server.sendContent(buf);
+  server.sendContent("");
+}
+
+static void handle_bench_results() {
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send(200, "application/json", "");
+  String buf = "[";
+  File f = LittleFS.open(BENCH_RESULTS, "r");
+  bool first = true;
+  if (f) {
+    while (f.available()) {
+      String l = f.readStringUntil('\n');
+      l.trim();
+      if (l.length() < 2) continue;
+      if (!first) buf += ',';
+      first = false;
+      buf += l;
+      if (buf.length() > 1400) { server.sendContent(buf); buf = ""; }
+    }
+    f.close();
+  }
+  buf += ']';
+  server.sendContent(buf);
+  server.sendContent("");
+}
+
+static void handle_bench_start() {
+  if (!auth_ok()) return;
+  bench::Config c = bench_saved_config();
+  auto num = [&](const char* k, double dflt) { return server.hasArg(k) && server.arg(k).length() ? server.arg(k).toFloat() : dflt; };
+  c.mode = server.arg("mode") == "to_death" ? bench::Mode::TO_DEATH : bench::Mode::TIMED;
+  c.duration_s = (uint32_t)(num("duration_min", c.duration_s / 60.0) * 60);
+  c.rest_s = (uint32_t)(num("rest_min", c.rest_s / 60.0) * 60);
+  c.return_timeout_s = (uint32_t)(num("return_min", c.return_timeout_s / 60.0) * 60);
+  c.max_ob_s = (uint32_t)(num("max_h", c.max_ob_s / 3600.0) * 3600);
+  c.recharge_log_s = (uint32_t)(num("recharge_min", c.recharge_log_s / 60.0) * 60);
+  c.sample_s = (uint32_t)num("sample_s", c.sample_s);
+  c.min_start_charge = (int)num("min_charge", c.min_start_charge);
+  if (c.sample_s < 2) c.sample_s = 2;
+  if (c.sample_s > 60) c.sample_s = 60;
+  if (c.return_timeout_s < 60) c.return_timeout_s = 60;
+  if (c.max_ob_s < 60) c.max_ob_s = 60;
+  if (c.max_ob_s > 48 * 3600) c.max_ob_s = 48 * 3600;
+  if (c.mode == bench::Mode::TIMED && c.duration_s > c.max_ob_s) c.max_ob_s = c.duration_s;
+  if (c.min_start_charge < 0) c.min_start_charge = 0;
+  if (c.min_start_charge > 100) c.min_start_charge = 100;
+  String why;
+  if (bench_start(c, why)) server.send(200, "text/plain", "started");
+  else server.send(409, "text/plain", "Not started: " + why);
+}
+
 static bool captive_redirect() {
   if (!webUi.captive()) return false;
   String host = server.hostHeader();
@@ -315,6 +403,44 @@ void WebUi::begin() {
     if (!auth_ok()) return;
     server.send(200, "text/plain", "erasing");
     app_factory_reset();
+  });
+  server.on("/bench", HTTP_GET, []() { send_progmem("text/html", PAGE_BENCH); });
+  server.on("/api/bench", HTTP_GET, handle_bench);
+  server.on("/api/bench/samples", HTTP_GET, []() { stream_samples(server.arg("from").toInt(), false); });
+  server.on("/api/bench/log.csv", HTTP_GET, []() { stream_samples(0, true); });
+  server.on("/api/bench/results", HTTP_GET, handle_bench_results);
+  server.on("/api/bench/start", HTTP_POST, handle_bench_start);
+  server.on("/api/bench/abort", HTTP_POST, []() {
+    if (!auth_ok()) return;
+    bench_abort("aborted from the web UI");
+    server.send(200, "text/plain", "aborting");
+  });
+  server.on("/api/bench/clear", HTTP_POST, []() {
+    if (!auth_ok()) return;
+    if (bench_active()) { server.send(409, "text/plain", "a bench test is running"); return; }
+    LittleFS.remove(BENCH_RESULTS);
+    LittleFS.remove(BENCH_SAMPLES);
+    LittleFS.remove(BENCH_META);
+    bench_reset();
+    events.add("Bench results cleared from the web UI");
+    server.send(200, "text/plain", "cleared");
+  });
+  server.on("/api/bench/plug", HTTP_POST, []() {
+    if (!auth_ok()) return;
+    String why;
+    if (bench_set_plug(server.arg("id").toInt() ? 1 : 0, server.arg("on").toInt() != 0, why)) server.send(200, "text/plain", "OK");
+    else server.send(409, "text/plain", why);
+  });
+  server.on("/api/bench/plugs", HTTP_POST, []() {
+    if (!auth_ok()) return;
+    if (bench_active()) { server.send(409, "text/plain", "a bench test is running"); return; }
+    settings.bench_in = server.arg("in"); settings.bench_in.trim();
+    settings.bench_out = server.arg("out"); settings.bench_out.trim();
+    settings.save();
+    bench_apply_hosts();
+    events.add("Bench plugs set: input %s, output %s", settings.bench_in.length() ? settings.bench_in.c_str() : "none",
+               settings.bench_out.length() ? settings.bench_out.c_str() : "none");
+    server.send(200, "text/plain", "saved");
   });
   server.on("/update", HTTP_POST, handle_update_done, handle_update_upload);
   // Captive-portal probes

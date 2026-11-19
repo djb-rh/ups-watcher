@@ -182,6 +182,29 @@ tools/publish_site.sh             # push site/ to the gh-pages branch
 * `nut_protocol` is the upsd side of NUT protocol 1.3, independent of sockets
   and covered by the native tests; `nut_server` is the TCP front end.
 
+### Vendored USB host library
+
+`lib/M5-Max3421E-USBShield` is M5Stack's TinyUSB fork (MIT), copied from
+upstream commit `29544f5` with fixes found while building TapeDeck (another
+Core Basic + USB Module project). Each change is marked `TapeDeck patch` in
+the source. Don't swap it back to the upstream git URL.
+
+* **Lost INT edges** (`src/arduino/Adafruit_USBH_Host.cpp`): the wrapper masks
+  the INT pin's GPIO interrupt around register access from other tasks, and
+  INT is edge-triggered, so an edge in that window was lost and the host
+  stalled, typically mid-enumeration after the device was re-plugged. The
+  Watcher's frame-IRQ masking writes HIEN from `loop()`, so it was exposed.
+  The interrupt task now waits on its semaphore with a 10 ms timeout and also
+  runs the handler whenever the INT pin reads low.
+* **Stale transfer state** (`hcd_max3421.c`, `reset_xfer_state()`): `busy_lock`,
+  the SNDFIFO owner and endpoint states are cleared on every attach and detach,
+  so a device that vanished mid-transfer can't block the next enumeration.
+* **Bulk data toggle**: saved from HRSL after every NAKed or successful packet,
+  not only at the end of a transfer (no effect on the UPS's control and
+  interrupt transfers, kept so the copy matches TapeDeck's).
+* **OUT NAK re-arm**: a NAKed OUT packet reloads the SNDFIFO before HXFR is
+  relaunched, as the USB Host Shield 2.0 library does (MAX3421E erratum).
+
 ## License
 
 MIT. The TinyUSB/M5Stack USB host library is MIT; M5Unified/M5GFX are MIT.

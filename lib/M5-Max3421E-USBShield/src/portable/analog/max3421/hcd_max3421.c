@@ -673,10 +673,17 @@ static void xact_out(uint8_t rhport, max3421_ep_t *ep, bool switch_ep, bool in_i
     reg_write(rhport, HCTL_ADDR, hctl, in_isr);
   }
 
-  // Only write to sndfifo and sdnbc register if it is not a NAKed retry
+  const uint8_t xact_len = (uint8_t) tu_min16(ep->total_len - ep->xferred_len, ep->packet_size);
   if (!(ep->daddr == _hcd_data.sndfifo_owner.daddr && ep->hxfr == _hcd_data.sndfifo_owner.hxfr)) {
     // skip SNDBAV IRQ check, overwrite sndfifo if needed
-    const uint8_t xact_len = (uint8_t) tu_min16(ep->total_len - ep->xferred_len, ep->packet_size);
+    hwfifo_send(rhport, ep->buf, xact_len, in_isr);
+  } else {
+    // TapeDeck patch: MAX3421E "host OUT NAK" erratum. A NAKed OUT packet
+    // cannot simply be relaunched with HXFR; the SNDFIFO has to be re-armed
+    // first (SNDBC = 0, reload, SNDBC = n), as the USB Host Shield 2.0 library
+    // does. Without this a P-touch that NAKs at the start of each page (while
+    // it feeds the leader) receives a corrupted packet and prints garbage.
+    sndbc_write(rhport, 0, in_isr);
     hwfifo_send(rhport, ep->buf, xact_len, in_isr);
   }
   _hcd_data.sndfifo_owner.daddr = ep->daddr;
@@ -822,6 +829,23 @@ bool hcd_edpt_clear_stall(uint8_t rhport, uint8_t dev_addr, uint8_t ep_addr) {
 // Interrupt Handler
 //--------------------------------------------------------------------+
 
+// TapeDeck patch: forget any transfer that was in flight. If the device goes
+// away mid-transfer nothing ever completes it, so busy_lock stayed set and the
+// next device's enumeration transfers queued behind it forever (a printer
+// power-cycled while TapeDeck polled its status never came back).
+static void reset_xfer_state(uint8_t rhport, bool in_isr) {
+  (void) rhport;
+  usbh_spin_lock(in_isr);
+  _hcd_data.busy_lock = false;
+  usbh_spin_unlock(in_isr);
+  _hcd_data.sndfifo_owner.daddr = 0xff;
+  _hcd_data.sndfifo_owner.hxfr = 0xff;
+  for (size_t i = 0; i < CFG_TUH_MAX3421_ENDPOINT_TOTAL; i++) {
+    max3421_ep_t* ep = &_hcd_data.ep[i];
+    if (ep->packet_size) ep->state = EP_STATE_IDLE;
+  }
+}
+
 static void handle_connect_irq(uint8_t rhport, bool in_isr) {
   uint8_t const hrsl = reg_read(rhport, HRSL_ADDR, in_isr);
   uint8_t const jk = hrsl & (HRSL_JSTATUS | HRSL_KSTATUS);
@@ -836,6 +860,7 @@ static void handle_connect_irq(uint8_t rhport, bool in_isr) {
 
       // port reset anyway, this will help to stable bus signal for next connection
       reg_write(rhport, HCTL_ADDR, HCTL_BUSRST, in_isr);
+      reset_xfer_state(rhport, in_isr);
       hcd_event_device_remove(rhport, in_isr);
       reg_write(rhport, HCTL_ADDR, 0, in_isr);
       break;
@@ -860,6 +885,7 @@ static void handle_connect_irq(uint8_t rhport, bool in_isr) {
       // FIXME multiple MAX3421 rootdevice address is not 1
       uint8_t const daddr = 1;
       free_ep(daddr);
+      reset_xfer_state(rhport, in_isr);
 
       hcd_event_device_attach(rhport, in_isr);
       break;
@@ -903,6 +929,16 @@ static void handle_xfer_done(uint8_t rhport, bool in_isr) {
   max3421_ep_t *ep = find_opened_ep(_hcd_data.peraddr, ep_num, ep_dir);
   TU_VERIFY(ep, );
 
+  // TapeDeck patch: keep the data toggle current after every packet, not just
+  // at the end of a transfer. A bulk transfer that is NAKed part-way through
+  // is resumed on a later frame via xact_generic(switch_ep = true), which
+  // reloads HCTL from ep->data_toggle; with the toggle from the start of the
+  // transfer, a packet with the wrong toggle goes out, the device ACKs it as
+  // a retransmission and silently drops 64 bytes.
+  if (ep_num != 0 && (hresult == HRSL_NAK || hresult == HRSL_SUCCESS)) {
+    ep->data_toggle = ep_dir ? ((hrsl & HRSL_RCVTOGRD) ? 1u : 0u) : ((hrsl & HRSL_SNDTOGRD) ? 1u : 0u);
+  }
+
   xfer_result_t xfer_result;
   switch(hresult) {
     case HRSL_NAK:
@@ -922,7 +958,9 @@ static void handle_xfer_done(uint8_t rhport, bool in_isr) {
       max3421_ep_t * next_ep = find_next_pending_ep(ep);
       if (ep == next_ep) {
         // this endpoint is only one pending -> retry immediately
-        hxfr_write(rhport, _hcd_data.hxfr, in_isr);
+        // (OUT: re-arm the FIFO first, see xact_out)
+        if (ep->hxfr_bm.is_out) xact_out(rhport, ep, false, in_isr);
+        else hxfr_write(rhport, _hcd_data.hxfr, in_isr);
       } else if (next_ep) {
         // switch to next pending endpoint
         xact_generic(rhport, next_ep, true, in_isr);

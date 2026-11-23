@@ -28,6 +28,8 @@ class UpsHid {
   bool connected() const { return mounted_; }
   bool have_descriptor() const { return have_desc_; }
   bool data_ok() const { return data_ok_; }
+  // Model and serial strings of the connected UPS have been read (or it has none).
+  bool identity_ready() const { return mounted_ && ident_ready_; }
   uint32_t last_ok_ms() const { return last_ok_ms_; }
   uint32_t mounted_ms() const { return mounted_ms_; }
   uint32_t flags() const { return flags_; }
@@ -119,7 +121,7 @@ class UpsHid {
   char extra_alarm_[96] = "";
   bool mounted_ = false, have_desc_ = false, data_ok_ = false, offline_ = false;
   volatile bool busy_ = false;
-  bool strings_pending_ = false, dev_strings_pending_ = false;
+  bool strings_pending_ = false, dev_strings_pending_ = false, ident_ready_ = false;
   bool set_in_flight_ = false;
   bool set_ok_ = false;
   uint8_t pending_reread_ = 0;

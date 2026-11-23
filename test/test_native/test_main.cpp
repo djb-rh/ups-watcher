@@ -211,12 +211,29 @@ static void test_map_helpers() {
   TEST_ASSERT_EQUAL_STRING("OB DISCHRG LB", st);
 }
 
+void test_clear_device() {
+  ups::State st;
+  st.set("driver.name", "ups-watcher"); st.set("watcher.power", "external"); st.set("device.type", "ups");
+  st.set("ups.serial", "4B1950P14868"); st.set("device.serial", "4B1950P14868"); st.set("battery.charge", "98");
+  st.add_cmd("beeper.mute"); st.set_stale(false);
+  st.clear_device();
+  TEST_ASSERT_NULL(st.get("ups.serial"));
+  TEST_ASSERT_NULL(st.get("device.serial"));
+  TEST_ASSERT_NULL(st.get("battery.charge"));
+  TEST_ASSERT_FALSE(st.has_cmd("beeper.mute"));
+  TEST_ASSERT_TRUE(st.stale());
+  TEST_ASSERT_EQUAL_STRING("ups", st.get("device.type"));
+  TEST_ASSERT_EQUAL_STRING("external", st.get("watcher.power"));
+  TEST_ASSERT_EQUAL_STRING("ups-watcher", st.get("driver.name"));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_map_helpers);
   RUN_TEST(test_parse_fields);
   RUN_TEST(test_values_and_units);
   RUN_TEST(test_state);
+  RUN_TEST(test_clear_device);
   RUN_TEST(test_tokenize);
   RUN_TEST(test_protocol_basic);
   RUN_TEST(test_protocol_auth_and_stale);

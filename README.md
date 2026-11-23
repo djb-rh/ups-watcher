@@ -180,6 +180,15 @@ Each run logs a sample every few seconds (charge, battery voltage, runtime
 estimate, load, plug watts and volts) to flash; the page charts it live and
 `/api/bench/log.csv` downloads it. The last 20 results are kept.
 
+Every result records the UPS's model and serial number, and the Bench page lets
+you name each serial (*Garage rack*); renaming one renames its past results. A
+UPS that reports no usable serial (blank, very short, or one repeated
+character) must be given a name before a test; that name lasts until it is
+unplugged. If a UPS with a different serial turns up during a test the run ends
+as an error. The serial identifies the UPS, not its battery. Plugging in a UPS
+clears everything the previous one reported, so its values can't linger; NUT
+clients get `DATA-STALE` until the first full read.
+
 Safety: every cut, including the manual *Wall power off* button (10 minutes),
 carries the plug's own flip-back timer (Shelly `toggle_after` / `timer`), set
 past the longest the test can need. That timer lives in the plug's RAM: **it
@@ -206,7 +215,8 @@ API: `GET /api/bench` (state, plugs, current result), `GET /api/bench/samples?fr
 `return_min`, `max_h`, `recharge_min`, `sample_s`, `min_charge`,
 `health_factor`),
 `/api/bench/abort`, `/api/bench/clear`, `/api/bench/defaults`, `/api/bench/plug` (`id`=0 input|1 output, `on`=0|1),
-`/api/bench/plugs` (`in`, `out` hosts). The sequencer is `src/common/bench.cpp`
+`/api/bench/plugs` (`in`, `out` hosts), `/api/bench/name` (`serial`, empty
+for a UPS without one, and `name`). The sequencer is `src/common/bench.cpp`
 (plain C++, covered by `test/test_bench`), the plug client `src/app/shelly.cpp`.
 
 ## Web UI

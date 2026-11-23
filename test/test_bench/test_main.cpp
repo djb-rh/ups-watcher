@@ -21,6 +21,8 @@ struct World : IO {
   float drain_per_s = 0.1f;       // % per second on battery
   int usb_delay_s = 4, out_delay_s = 3, plug_boot_s = 8;
   float load_w = 60;
+  std::string serial = "4B1950P14868", name;
+  bool ident_ready = true;
   float est_mult = 1;             // the UPS's runtime estimate / the truth
 
   // state
@@ -87,6 +89,10 @@ struct World : IO {
     in.epoch = 1700000000 + t;
     in.ups_connected = !dead;
     in.ups_data_ok = !dead;
+    in.ident_ready = !dead && ident_ready;
+    in.model = "Back-UPS RS 700G";
+    in.serial = serial.c_str();
+    in.name = name.c_str();
     bool online = in_on || !transfers;
     in.online = !dead && online;
     in.on_battery = !dead && !online;
@@ -303,6 +309,54 @@ void test_manual_restore_respected() {
   TEST_ASSERT_TRUE(w.in_on);
 }
 
+void test_identity() {
+  char s[32];
+  clean_serial("4B1950P14868  ", s, sizeof s);
+  TEST_ASSERT_EQUAL_STRING("4B1950P14868", s);
+  for (const char* bad : {"", "   ", "000000000000", "XXXX", "AB", (const char*)nullptr}) {
+    clean_serial(bad, s, sizeof s);
+    TEST_ASSERT_EQUAL_STRING("", s);
+  }
+  char why[96];
+  // Tagged with what was connected at the start.
+  World w;
+  w.name = "Garage rack";
+  Sequencer sq;
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 1000);
+  char j[RESULT_JSON_LEN];
+  result_json(w.res, j, sizeof j);
+  TEST_ASSERT_NOT_NULL(strstr(j, "\"ups_serial\":\"4B1950P14868\""));
+  TEST_ASSERT_NOT_NULL(strstr(j, "\"ups_name\":\"Garage rack\""));
+  // No serial: needs a name. Not read yet: wait.
+  World n;
+  n.serial = "";
+  Sequencer sn;
+  TEST_ASSERT_FALSE(sn.start(quick_cfg(Mode::TIMED), n.snap(), n, why, sizeof why));
+  TEST_ASSERT_NOT_NULL(strstr(why, "give it a name"));
+  n.name = "Unit 7";
+  TEST_ASSERT_TRUE_MESSAGE(sn.start(quick_cfg(Mode::TIMED), n.snap(), n, why, sizeof why), why);
+  World r;
+  r.ident_ready = false;
+  Sequencer sr;
+  TEST_ASSERT_FALSE(sr.start(quick_cfg(Mode::TIMED), r.snap(), r, why, sizeof why));
+}
+
+void test_swapped_ups() {
+  World w;
+  Config c = quick_cfg(Mode::TO_DEATH);
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(c, w.snap(), w, why, sizeof why), why);
+  while (sq.phase() != Phase::RESTING) { w.step(); sq.tick(w.snap(), w); }
+  w.serial = "3B0000X11111";   // comes back as another unit
+  w.run(sq, 1000);
+  TEST_ASSERT_EQUAL(Verdict::ERROR, w.res.verdict);
+  TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "different UPS"));
+  TEST_ASSERT_EQUAL_STRING("4B1950P14868", w.res.ups_serial);
+  TEST_ASSERT_TRUE(w.in_on);
+}
+
 static Result run_of(float c0, float c1, float est, uint32_t ob, float w, float pct) {
   Result r;
   r.base_charge = c0; r.end_charge = c1; r.base_runtime_s = est; r.est_runtime_s = est;
@@ -372,6 +426,9 @@ void test_json_fits() {
   Result r;
   memset(r.reason, '"', sizeof r.reason - 1);
   memset(r.summary, '"', sizeof r.summary - 1);
+  memset(r.ups_model, '"', sizeof r.ups_model - 1);
+  memset(r.ups_serial, '"', sizeof r.ups_serial - 1);
+  memset(r.ups_name, '"', sizeof r.ups_name - 1);
   memset(r.death_by, '"', sizeof r.death_by - 1);
   r.base_charge = r.base_batt_v = r.base_runtime_s = r.base_out_w = r.base_in_w = 123456.7f;
   r.est_runtime_s = r.sag_v = r.min_batt_v = r.end_charge = r.end_batt_v = r.energy_wh = r.avg_w = 123456.7f;
@@ -418,6 +475,8 @@ int main(int, char**) {
   RUN_TEST(test_late_cut_after_error);
   RUN_TEST(test_failsafe_outlasts_rest);
   RUN_TEST(test_manual_restore_respected);
+  RUN_TEST(test_identity);
+  RUN_TEST(test_swapped_ups);
   RUN_TEST(test_health_rules);
   RUN_TEST(test_weak_battery_fails_timed_run);
   RUN_TEST(test_json_fits);

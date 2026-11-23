@@ -213,8 +213,10 @@ void UpsHid::fetch_device_strings() {
     utf16_to_ascii(sbuf, sizeof sbuf, mfr_, sizeof mfr_);
   if (tuh_descriptor_get_product_string_sync(daddr_, 0x0409, sbuf, sizeof sbuf) == XFER_RESULT_SUCCESS)
     utf16_to_ascii(sbuf, sizeof sbuf, product_, sizeof product_);
-  if (tuh_descriptor_get_serial_string_sync(daddr_, 0x0409, sbuf, sizeof sbuf) == XFER_RESULT_SUCCESS)
-    utf16_to_ascii(sbuf, sizeof sbuf, serial_, sizeof serial_);
+  // Worth a retry: bench results are filed under it.
+  for (int i = 0; i < 3 && !serial_[0]; ++i)
+    if (tuh_descriptor_get_serial_string_sync(daddr_, 0x0409, sbuf, sizeof sbuf) == XFER_RESULT_SUCCESS)
+      utf16_to_ascii(sbuf, sizeof sbuf, serial_, sizeof serial_);
   char model[64], fw[32], fwaux[32];
   upsmap::split_apc_product(product_, model, sizeof model, fw, sizeof fw, fwaux, sizeof fwaux);
   if (mfr_[0]) { state_.set("ups.mfr", mfr_, ups::F_STRING); state_.set("device.mfr", mfr_, ups::F_STRING); }
@@ -310,6 +312,7 @@ void UpsHid::task() {
   }
   if (busy_) return;
   if (strings_pending_) { fetch_strings(); return; }
+  if (data_ok_) ident_ready_ = true;
   bool mid_cycle = poll_idx_ != 0;
   if (mid_cycle || (int32_t)(now - next_poll_ms_) >= 0) start_next_poll();
 }
@@ -388,6 +391,10 @@ void UpsHid::_mount(uint8_t daddr, uint8_t idx, const uint8_t* desc, uint16_t le
   itf_num_ = info.desc.bInterfaceNumber;
   mounted_ = true; have_desc_ = false; data_ok_ = false; offline_ = false;
   mounted_ms_ = millis();
+  // This may be a different UPS: nothing the last one said applies any more.
+  ident_ready_ = false; strings_pending_ = false; charge_ = -1; last_ok_ms_ = 0;
+  product_[0] = mfr_[0] = serial_[0] = 0;
+  state_.clear_device();
   busy_ = false; poll_idx_ = 0; cycle_ = 0; next_poll_ms_ = 0;
   char b[8];
   snprintf(b, sizeof b, "%04x", vid_); state_.set("ups.vendorid", b, ups::F_STRING);
@@ -420,7 +427,7 @@ void UpsHid::_desc_done(bool ok, uint32_t len) {
 void UpsHid::_umount() {
   Serial.println("[usb] unmounted");
   frame_irq(true);  // the next enumeration needs NAK retries
-  mounted_ = false; have_desc_ = false; busy_ = false; strings_pending_ = false; dev_strings_pending_ = false;
+  mounted_ = false; have_desc_ = false; busy_ = false; ident_ready_ = false; strings_pending_ = false; dev_strings_pending_ = false;
   if (on_event) on_event("UPS disconnected from USB");
 }
 

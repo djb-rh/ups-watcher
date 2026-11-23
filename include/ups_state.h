@@ -53,6 +53,9 @@ class State {
   bool has_cmd(const char* name) const;
 
   void clear();
+  // A UPS was just plugged in: forget everything about the previous one
+  // (driver.*, watcher.* and device.type are ours and stay).
+  void clear_device();
 
   // Monotonic counter bumped by every set() so the UI can cheaply detect change.
   uint32_t generation() const { return gen_; }

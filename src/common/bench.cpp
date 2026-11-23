@@ -49,6 +49,16 @@ static constexpr uint32_t SAG_AT_S = 15, EST_AT_S = 20;
 
 static bool known(float v) { return std::isfinite(v) && v >= 0; }
 
+void clean_serial(const char* in, char* out, size_t len) {
+  size_t o = 0;
+  for (const char* p = in ? in : ""; *p && o + 1 < len; ++p)
+    if ((unsigned char)*p > 0x20 && (unsigned char)*p < 0x7f && *p != '"' && *p != '\\') out[o++] = *p;
+  out[o] = 0;
+  bool same = true;
+  for (size_t i = 1; i < o; ++i) if (out[i] != out[0]) same = false;
+  if (o < 4 || same) out[0] = 0;
+}
+
 // Below this many points of charge lost, gauge steps and the surface charge
 // coming off a float-charged battery look like a fast drop.
 static constexpr float HEALTH_MIN_DROP = 10.0f;
@@ -122,6 +132,8 @@ bool Sequencer::start(const Config& cfg, const Input& in, IO& io, char* why, siz
   else if (in.out.configured && !in.out.reachable) err = "the output plug is not answering";
   else if (!in.ups_connected || !in.ups_data_ok) err = "no UPS on USB";
   else if (!in.online) err = "the UPS is not on line power";
+  else if (!in.ident_ready) err = "still reading the UPS's serial number, try again in a few seconds";
+  else if (!in.serial[0] && !in.name[0]) err = "this UPS reports no serial number; give it a name first";
   else if (cfg.mode == Mode::TIMED && cfg.duration_s < 10) err = "the test time is too short";
   if (err) { snprintf(why, why_len, "%s", err); return false; }
   if (known(in.charge) && in.charge < cfg.min_start_charge) {
@@ -135,6 +147,9 @@ bool Sequencer::start(const Config& cfg, const Input& in, IO& io, char* why, siz
   res_ = Result();
   res_.mode = cfg_.mode;
   res_.start_epoch = in.epoch;
+  snprintf(res_.ups_model, sizeof res_.ups_model, "%s", in.model);
+  snprintf(res_.ups_serial, sizeof res_.ups_serial, "%s", in.serial);
+  snprintf(res_.ups_name, sizeof res_.ups_name, "%s", in.name);
   res_.duration_s = cfg_.mode == Mode::TIMED ? cfg_.duration_s : 0;
   t0_ms_ = in.now_ms;
   last_sample_ms_ = 0;
@@ -216,6 +231,16 @@ void Sequencer::tick(const Input& in, IO& io) {
     if (ob_ms_ && !res_.ob_s && (phase_ == Phase::ON_BATT || phase_ == Phase::CUT)) res_.ob_s = (now - ob_ms_) / 1000;
     if (phase_ == Phase::RECHARGE) finish(res_.verdict, res_.reason, io, in);
     else finish(Verdict::ABORTED, abort_why_, io, in, abort_why_);
+    return;
+  }
+
+  // Somebody plugged in another UPS: nothing from here on is about this one.
+  if (in.ups_connected && in.ident_ready && in.serial[0] && res_.ups_serial[0] && strcmp(in.serial, res_.ups_serial) != 0) {
+    if (phase_ == Phase::RECHARGE) finish(res_.verdict, res_.reason, io, in);
+    else {
+      snprintf(b, sizeof b, "a different UPS (%s) was plugged in during the test", in.serial);
+      finish(Verdict::ERROR, b, io, in, "a different UPS was plugged in");
+    }
     return;
   }
 
@@ -386,7 +411,7 @@ void Sequencer::tick(const Input& in, IO& io) {
       if (resend && !(in.in.reachable && in.in.on)) { last_cmd_ms_ = now; io.set_plug(PLUG_IN, true, 0); }
       // A load plug that comes back with its relay off gets switched on again.
       if (resend && cfg_.have_output_plug && in.out.reachable && !in.out.on) { last_cmd_ms_ = now; io.set_plug(PLUG_OUT, true, 0); }
-      if (in.ups_connected && res_.usb_back_s < 0) {
+      if (in.ups_connected && in.ident_ready && res_.usb_back_s < 0) {
         res_.usb_back_s = pe;
         if (res_.died) evf(io, "Bench: UPS back on USB %lus after power returned", (unsigned long)pe);
       }
@@ -539,6 +564,9 @@ size_t result_json(const Result& r, char* out, size_t len) {
   jnum(p, end, "end_charge", r.end_charge, 0);
   jnum(p, end, "end_batt_v", r.end_batt_v, 1);
   jnum(p, end, "energy_wh", r.energy_wh > 0 ? r.energy_wh : -1, 1);
+  jstr(p, end, "ups_model", r.ups_model);
+  jstr(p, end, "ups_serial", r.ups_serial);
+  jstr(p, end, "ups_name", r.ups_name);
   jnum(p, end, "base_load_pct", r.base_load_pct, 0);
   jstr(p, end, "health", health_name(r.health));
   jnum(p, end, "charge_drop", r.charge_drop, 0);

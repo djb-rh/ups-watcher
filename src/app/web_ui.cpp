@@ -272,7 +272,7 @@ static void handle_bench() {
 static void stream_samples(uint32_t from, bool download) {
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.sendHeader("Cache-Control", "no-cache");
-  if (download) server.sendHeader("Content-Disposition", "attachment; filename=\"ups-bench-run.csv\"");
+  if (download) server.sendHeader("Content-Disposition", "attachment; filename=\"ups-bench-" + bench_run_label() + ".csv\"");
   server.send(200, "text/csv", "");
   String buf;
   buf.reserve(1600);
@@ -417,6 +417,12 @@ void WebUi::begin() {
     if (!auth_ok()) return;
     bench_abort("aborted from the web UI");
     server.send(200, "text/plain", "aborting");
+  });
+  server.on("/api/bench/name", HTTP_POST, []() {
+    if (!auth_ok()) return;
+    String why;
+    if (bench_set_name(server.arg("serial"), server.arg("name"), why)) server.send(200, "text/plain", "saved");
+    else server.send(409, "text/plain", why);
   });
   server.on("/api/bench/defaults", HTTP_POST, []() {
     if (!auth_ok()) return;

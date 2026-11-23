@@ -69,7 +69,16 @@ struct Input {
   bool shutdown_imm = false;
   float charge = -1, batt_v = -1, runtime_s = -1, load_pct = -1, in_v = -1;  // -1 = unknown
   Plug in, out;
+  // Which UPS this is. serial is already cleaned; "" = it doesn't report one.
+  bool ident_ready = true;
+  const char* model = "";
+  const char* serial = "";
+  const char* name = "";
 };
+
+// Copies a serial without padding. Leaves out empty when it can't identify a
+// unit: too short, or one character repeated ("000000000000").
+void clean_serial(const char* in, char* out, size_t len);
 
 struct Sample {
   uint32_t t_s;        // seconds since the test started
@@ -100,6 +109,7 @@ struct Result {
   float energy_wh = 0, avg_w = 0;
   float base_load_pct = -1;         // ups.load before the cut
   Health health = Health::NOT_JUDGED;
+  char ups_model[40] = "", ups_serial[32] = "", ups_name[40] = "";
   float charge_drop = -1;           // points of battery.charge lost on battery
   float predicted_drop = -1;        // points the UPS's own runtime estimate predicted
   bool died = false;
@@ -173,7 +183,7 @@ class Sequencer {
 void judge_health(const Config& cfg, Result& r);
 
 // Buffer size result_json needs.
-static constexpr size_t RESULT_JSON_LEN = 1536;
+static constexpr size_t RESULT_JSON_LEN = 2048;
 // Formats a result as one line of JSON (for the results file and the API).
 size_t result_json(const Result& r, char* out, size_t len);
 // CSV header and one row.

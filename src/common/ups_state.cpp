@@ -12,6 +12,17 @@ void State::clear() {
   gen_++;
 }
 
+void State::clear_device() {
+  for (int i = 0; i < MAX_VARS; ++i) {
+    const char* n = vars_[i].name;
+    if (strncmp(n, "driver.", 7) == 0 || strncmp(n, "watcher.", 8) == 0 || strcmp(n, "device.type") == 0) continue;
+    vars_[i].used = false;
+  }
+  n_cmds_ = 0;
+  stale_ = true;
+  gen_++;
+}
+
 const Var* State::find(const char* name) const {
   for (int i = 0; i < MAX_VARS; ++i)
     if (vars_[i].used && strcmp(vars_[i].name, name) == 0) return &vars_[i];

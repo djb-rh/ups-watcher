@@ -189,7 +189,8 @@ While wall power is off the input plug runs a failsafe timer, so it switches its
 <div class="grid">
  <div class="card"><h2>Test</h2><div id="ph" class="big">…</div><div class="small" id="phsub"></div><div id="verd" style="margin-top:8px"></div>
   <div class="btns"><button id="abort" class="danger" onclick="abortTest()" style="display:none">Abort test</button></div><div class="small" id="msg" style="color:var(--warn)"></div></div>
- <div class="card"><h2>UPS now</h2><table class="kv" id="ups"></table></div>
+ <div class="card"><h2>UPS now</h2><table class="kv" id="ups"></table>
+  <form onsubmit="saveName(event)"><label>Name for this UPS <span id="nhint"></span></label><input id="uname" maxlength="32" placeholder="e.g. Garage rack"><div class="btns"><input type="submit" class="sec" value="Save name"></div></form></div>
  <div class="card"><h2>Plugs</h2><table class="kv" id="plugs"></table>
   <div class="btns"><button class="sec" onclick="plug(1,1)">Load on</button><button class="sec" onclick="plug(1,0)">Load off</button><button class="sec" onclick="plug(0,1)">Wall power on</button><button class="sec" onclick="plug(0,0)">Wall power off</button></div></div>
 </div>
@@ -223,7 +224,7 @@ While wall power is off the input plug runs a failsafe timer, so it switches its
  <div class="btns"><button class="sec" onclick="clearRes()">Clear results and log</button></div></div>
 </main>
 <script>
-var rows=[],lastPhase=null,cfgLoaded=false,fetching=false;
+var curId=null,names={},rows=[],lastPhase=null,cfgLoaded=false,fetching=false;
 function $(i){return document.getElementById(i)}
 function dur(s){if(s==null||s<0)return'–';s=Math.round(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?h+'h '+(m<10?'0':'')+m+'m':m?m+'m '+(x<10?'0':'')+x+'s':x+'s'}
 function n(v,d,u){return v==null||v===''||v<0?'–':(+v).toFixed(d)+(u||'')}
@@ -236,6 +237,8 @@ async function abortTest(){if(confirm('Abort the test and switch wall power back
 async function plug(i,on){if(i==0&&!on&&!confirm('Cut wall power to the UPS by hand? The plug switches itself back on after 10 minutes.'))return;await post('/api/bench/plug','id='+i+'&on='+on);setTimeout(tick,800)}
 async function defs(){if(await post('/api/bench/defaults')){cfgLoaded=false;tick()}}
 async function clearRes(){if(confirm('Delete every stored bench result and the last run log?')){await post('/api/bench/clear');rows=[];loadResults();tick()}}
+async function saveName(e){e.preventDefault();if(curId===null){$('msg').textContent='no UPS on USB yet';return}if(await post('/api/bench/name',new URLSearchParams({serial:curId,name:$('uname').value}).toString())){$('uname').blur();await tick();loadResults()}}
+function upsLabel(r){var nm=(r.ups_serial&&names[r.ups_serial])||r.ups_name;return nm||r.ups_serial?(nm?'<b>'+esc(nm)+'</b>':'')+'<div class="small">'+esc([r.ups_model,r.ups_serial].filter(Boolean).join(' · '))+'</div>':'–'}
 async function savePlugs(e){e.preventDefault();await post('/api/bench/plugs',new URLSearchParams(new FormData(e.target)).toString());setTimeout(tick,1500)}
 function plugRow(name,p){if(!p.configured)return'<tr><td class="k">'+name+'</td><td class="small">not configured</td></tr>';
  var s=p.reachable?('<span class="badge '+(p.on?'ok':'mut')+'">'+(p.on?'ON':'OFF')+'</span> '+n(p.watts,1,' W')+(p.volts!=null?' · '+n(p.volts,1,' V'):'')):'<span class="badge bad">no answer</span>';
@@ -268,20 +271,21 @@ function draw(){var c=$('cv'),W=c.clientWidth,H=c.clientHeight,dpr=window.device
  line(13,'#f39c12',0,wmax,1.2);line(8,'#2ecc71',0,100,1.8);line(9,'#4ea1ff',vmin,vmax,2);
  g.fillStyle='#f39c12';g.textAlign='left';g.fillText('load axis 0–'+wmax+' W',L+4,T+12)}
 async function loadResults(){try{var r=await fetch('/api/bench/results');var a=await r.json();
- var h='<tr><th>Started</th><th>Mode</th><th>Verdict</th><th>On battery</th><th>Load</th><th>Energy</th><th>LB after</th><th>Est. runtime</th><th>Drop</th><th>Battery</th><th>Back (out/USB)</th><th>Details</th></tr>';
- a.reverse().forEach(function(r){var d=r.start?new Date(r.start*1000).toLocaleString():'–';h+='<tr><td>'+d+'</td><td>'+(r.mode=='timed'?'timed '+dur(r.duration_s):'to death')+'</td><td><span class="badge '+vcls(r.verdict)+'">'+r.verdict+'</span></td><td>'+dur(r.ob_s)+'</td><td>'+n(r.base_out_w,0,' W')+'</td><td>'+n(r.energy_wh,1,' Wh')+'</td><td>'+dur(r.lb_s)+'</td><td>'+dur(r.est_runtime_s)+'</td><td>'+n(r.sag_v,2,' V')+'</td><td>'+hl(r)+'</td><td>'+(r.died?(r.out_back_s!=null?r.out_back_s+'s':'–')+' / '+(r.usb_back_s!=null?r.usb_back_s+'s':'–'):'')+'</td><td class="small">'+esc(r.reason)+'</td></tr>'});
+ var h='<tr><th>Started</th><th>UPS</th><th>Mode</th><th>Verdict</th><th>On battery</th><th>Load</th><th>Energy</th><th>LB after</th><th>Est. runtime</th><th>Drop</th><th>Battery</th><th>Back (out/USB)</th><th>Details</th></tr>';
+ a.reverse().forEach(function(r){var d=r.start?new Date(r.start*1000).toLocaleString():'–';h+='<tr><td>'+d+'</td><td>'+upsLabel(r)+'</td><td>'+(r.mode=='timed'?'timed '+dur(r.duration_s):'to death')+'</td><td><span class="badge '+vcls(r.verdict)+'">'+r.verdict+'</span></td><td>'+dur(r.ob_s)+'</td><td>'+n(r.base_out_w,0,' W')+'</td><td>'+n(r.energy_wh,1,' Wh')+'</td><td>'+dur(r.lb_s)+'</td><td>'+dur(r.est_runtime_s)+'</td><td>'+n(r.sag_v,2,' V')+'</td><td>'+hl(r)+'</td><td>'+(r.died?(r.out_back_s!=null?r.out_back_s+'s':'–')+' / '+(r.usb_back_s!=null?r.usb_back_s+'s':'–'):'')+'</td><td class="small">'+esc(r.reason)+'</td></tr>'});
  $('res').innerHTML=a.length?h:'<tr><td class="small">No tests yet.</td></tr>'}catch(e){}}
 async function tick(){try{var r=await fetch('/api/bench');var d=await r.json();fillCfg(d.cfg);
  $('ph').innerHTML='<span class="badge '+(d.active?(d.phase_id>=3&&d.phase_id<=4?'bad':'warn'):'mut')+'">'+esc(d.phase)+'</span>';
  $('phsub').textContent=d.active?('running '+dur(d.elapsed_s)+' · this phase '+dur(d.phase_s)+(d.phase_id>=2&&d.phase_id<=4?' · input failsafe '+dur(d.failsafe_s):'')):'';
  var res=d.result;$('verd').innerHTML=res&&res.verdict?'<span class="badge '+vcls(res.verdict)+'">'+res.verdict+'</span> '+esc(res.reason):'';
  $('abort').style.display=d.active?'':'none';$('startb').disabled=d.active;
- var u=d.ups||{};$('ups').innerHTML=[['Status',u.connected?esc(u.status||'?'):'<span class="badge bad">not on USB</span>'],['Model',esc((u.model||'')+(u.serial?' · '+u.serial:''))],['Charge',n(u.charge,0,'%')],['Battery',n(u.batt_v,1,' V')],['Runtime estimate',dur(u.runtime_s)],['Load',n(u.load_pct,0,'%')],['Input',n(u.input_v,1,' V')]].map(function(x){return'<tr><td class="k">'+x[0]+'</td><td>'+x[1]+'</td></tr>'}).join('');
+ var u=d.ups||{};$('ups').innerHTML=[['Status',u.connected?esc(u.status||'?'):'<span class="badge bad">not on USB</span>'],['Model',esc(u.model||'–')],['Serial',u.id_ready?(u.serial?esc(u.serial):'none reported: name it before a test'):'–'],['Charge',n(u.charge,0,'%')],['Battery',n(u.batt_v,1,' V')],['Runtime estimate',dur(u.runtime_s)],['Load',n(u.load_pct,0,'%')],['Input',n(u.input_v,1,' V')]].map(function(x){return'<tr><td class="k">'+x[0]+'</td><td>'+x[1]+'</td></tr>'}).join('');
+ names=d.names||{};var id=u.id_ready?u.serial:null;if(id!==curId||document.activeElement!=$('uname')){$('uname').value=u.id_ready?(u.name||''):''}curId=id;$('nhint').textContent=id?'(kept with serial '+id+')':id===''?'(no serial: kept until it is unplugged)':'';
  $('plugs').innerHTML=plugRow('Input (wall → UPS)',d.plugs[0])+plugRow('Output (UPS → load)',d.plugs[1]);
  if(document.activeElement!=$('pin')&&document.activeElement!=$('pout')){$('pin').value=d.plugs[0].host;$('pout').value=d.plugs[1].host}
  $('rk').innerHTML=rkRows(res);$('runinfo').textContent=d.stored_samples?d.stored_samples+' samples':'';
  loadSamples(d.stored_samples);
  if(lastPhase!==null&&lastPhase!=d.phase_id&&(d.phase_id==7||d.phase_id==6))loadResults();lastPhase=d.phase_id;
 }catch(e){$('ph').textContent='offline?'}}
-loadResults();tick();setInterval(tick,3000);window.addEventListener('resize',draw);
+tick().then(loadResults);setInterval(tick,3000);window.addEventListener('resize',draw);
 </script></body></html>)HTML";

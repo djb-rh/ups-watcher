@@ -66,7 +66,7 @@ class AppIO : public bench::IO {
   }
   void event(const char* m) override { events.add("%s", m); }
   void finished(const bench::Result& r) override {
-    char j[bench::RESULT_JSON_LEN];
+    static char j[bench::RESULT_JSON_LEN];  // loop task only; too big for its stack
     bench::result_json(r, j, sizeof j);
     append_result(j);
     set_active_flag(false);
@@ -76,6 +76,112 @@ class AppIO : public bench::IO {
   }
 };
 static AppIO io;
+
+// ------------------------------------------------------------- which UPS
+
+// Names the user gave to serial numbers; manual_name is for a connected UPS
+// that reports no serial, and is dropped when it is unplugged.
+static const char* const NAMES_PATH = "/ups_names.json";
+static constexpr size_t MAX_NAMES = 64, NAME_LEN = 32;
+static std::vector<std::pair<String, String>> names;
+static String manual_name;
+static struct { bool ready = false; char model[40] = "", serial[32] = "", name[40] = ""; } ident;
+static uint32_t ident_mount = 0, ident_ms = 0;
+static bool ident_conn = false;
+
+static void names_load() {
+  names.clear();
+  File f = LittleFS.open(NAMES_PATH, "r");
+  if (!f) return;
+  JsonDocument d;
+  if (!deserializeJson(d, f))
+    for (JsonPair kv : d.as<JsonObject>())
+      if (names.size() < MAX_NAMES) names.push_back({String(kv.key().c_str()), String(kv.value().as<const char*>())});
+  f.close();
+}
+
+static bool names_save() {
+  JsonDocument d;
+  JsonObject o = d.to<JsonObject>();
+  for (auto& n : names) o[n.first] = n.second;
+  const char* tmp = "/ups_names.tmp";
+  File f = LittleFS.open(tmp, "w");
+  if (!f) return false;
+  bool ok = serializeJson(d, f) > 0;
+  f.close();
+  return ok && LittleFS.rename(tmp, NAMES_PATH);
+}
+
+static String clean_name(const String& in) {
+  String o;
+  for (unsigned i = 0; i < in.length(); ++i) if ((uint8_t)in[i] >= 0x20) o += in[i];
+  o.trim();
+  if (o.length() > NAME_LEN) {
+    unsigned n = NAME_LEN;
+    while (n && ((uint8_t)o[n] & 0xC0) == 0x80) --n;  // don't split a UTF-8 character
+    o = o.substring(0, n);
+  }
+  return o;
+}
+
+static void ident_update() {
+  bool conn = upsHid.connected();
+  uint32_t m = upsHid.mounted_ms();
+  if (conn != ident_conn || m != ident_mount) {
+    ident_conn = conn; ident_mount = m;
+    manual_name = "";
+    ident = {};
+    ident_ms = 0;
+  }
+  if (!conn || !upsHid.identity_ready()) { ident.ready = false; return; }
+  if (ident.ready && millis() - ident_ms < 500) return;
+  ident_ms = millis();
+  const char* v = upsHid.state().get("ups.model");
+  snprintf(ident.model, sizeof ident.model, "%s", v ? v : "");
+  bench::clean_serial(upsHid.state().get("ups.serial"), ident.serial, sizeof ident.serial);
+  String n = manual_name;
+  if (ident.serial[0]) { n = ""; for (auto& x : names) if (x.first == ident.serial) n = x.second; }
+  snprintf(ident.name, sizeof ident.name, "%s", n.c_str());
+  ident.ready = true;
+}
+
+bool bench_set_name(const String& serial, const String& name, String& why) {
+  String n = clean_name(name);
+  ident_update();
+  if (serial.isEmpty()) {
+    if (!ident.ready) { why = "no UPS on USB, or still reading it"; return false; }
+    if (ident.serial[0]) { why = "a different UPS is connected now; reload the page"; return false; }
+    manual_name = n;
+  } else {
+    char c[32];
+    bench::clean_serial(serial.c_str(), c, sizeof c);
+    if (!c[0] || serial != c) { why = "not a usable serial number"; return false; }
+    size_t i = 0;
+    while (i < names.size() && names[i].first != serial) ++i;
+    if (n.isEmpty()) { if (i < names.size()) names.erase(names.begin() + i); }
+    else if (i < names.size()) names[i].second = n;
+    else if (names.size() >= MAX_NAMES) { why = "the name list is full (64)"; return false; }
+    else names.push_back({serial, n});
+    if (!names_save()) { why = "could not save the names"; return false; }
+  }
+  ident_ms = 0;
+  ident.ready = false;
+  ident_update();
+  events.add("Bench: %s named \"%s\"", serial.isEmpty() ? "UPS without a serial" : serial.c_str(), n.c_str());
+  return true;
+}
+
+String bench_run_label() {
+  File f = LittleFS.open(BENCH_META, "r");
+  if (!f) return "run";
+  JsonDocument d;
+  String l;
+  if (!deserializeJson(d, f)) { l = d["serial"] | ""; if (l.isEmpty()) l = d["name"] | ""; }
+  f.close();
+  String o;
+  for (unsigned i = 0; i < l.length(); ++i) { char c = l[i]; o += isalnum((unsigned char)c) ? c : '-'; }
+  return o.isEmpty() ? String("run") : o;
+}
 
 static float getf(const char* name) {
   const char* v = upsHid.state().get(name);
@@ -114,6 +220,10 @@ static bench::Input snapshot() {
     in.load_pct = getf("ups.load");
     in.in_v = getf("input.voltage");
   }
+  in.ident_ready = ident.ready;
+  in.model = ident.model;
+  in.serial = ident.serial;
+  in.name = ident.name;
   in.in = plug_snapshot(0);
   in.out = plug_snapshot(1);
   return in;
@@ -125,6 +235,7 @@ void bench_apply_hosts() {
 }
 
 void bench_begin() {
+  names_load();
   shelly.begin();
   bench_apply_hosts();
   Preferences p;
@@ -148,11 +259,14 @@ void bench_begin() {
       JsonDocument d;
       if (!deserializeJson(d, f)) {
         r.start_epoch = d["start"] | 0;
+        snprintf(r.ups_model, sizeof r.ups_model, "%s", d["model"] | "");
+        snprintf(r.ups_serial, sizeof r.ups_serial, "%s", d["serial"] | "");
+        snprintf(r.ups_name, sizeof r.ups_name, "%s", d["name"] | "");
         r.mode = (d["mode"] | 0) ? bench::Mode::TO_DEATH : bench::Mode::TIMED;
       }
       f.close();
     }
-    char j[bench::RESULT_JSON_LEN];
+    static char j[bench::RESULT_JSON_LEN];  // loop task only; too big for its stack
     bench::result_json(r, j, sizeof j);
     append_result(j);
     set_active_flag(false);
@@ -160,6 +274,7 @@ void bench_begin() {
 }
 
 void bench_task() {
+  ident_update();
   seq.tick(snapshot(), io);
   if (owed && !seq.active()) {
     ShellyStatus s = shelly.status(0);
@@ -204,6 +319,7 @@ static void save_config(const bench::Config& c) {
 }
 
 bool bench_start(const bench::Config& cfg, String& why) {
+  ident_update();
   bench::Input in = snapshot();
   // Validate before touching the files of the previous run.
   if (seq.active()) { why = "a test is already running"; return false; }
@@ -215,11 +331,18 @@ bool bench_start(const bench::Config& cfg, String& why) {
   set_active_flag(true);
   File f = LittleFS.open(BENCH_META, "w");
   if (f) {
-    f.printf("{\"start\":%lu,\"mode\":%d,\"duration_s\":%lu,\"rest_s\":%lu,\"sample_s\":%lu,\"in\":\"%s\",\"out\":\"%s\",\"model\":\"%s\",\"serial\":\"%s\"}",
-             (unsigned long)in.epoch, (int)cfg.mode, (unsigned long)cfg.duration_s, (unsigned long)cfg.rest_s,
-             (unsigned long)seq.config().sample_s, settings.bench_in.c_str(), settings.bench_out.c_str(),
-             upsHid.state().get("ups.model") ? upsHid.state().get("ups.model") : "",
-             upsHid.state().get("ups.serial") ? upsHid.state().get("ups.serial") : "");
+    JsonDocument d;
+    d["start"] = in.epoch;
+    d["mode"] = (int)cfg.mode;
+    d["duration_s"] = cfg.duration_s;
+    d["rest_s"] = cfg.rest_s;
+    d["sample_s"] = seq.config().sample_s;
+    d["in"] = settings.bench_in;
+    d["out"] = settings.bench_out;
+    d["model"] = ident.model;
+    d["serial"] = ident.serial;
+    d["name"] = ident.name;
+    serializeJson(d, f);
     f.close();
   }
   display.notice("Bench test running", "progress on the Bench web page", 8000);
@@ -285,7 +408,7 @@ void bench_status_json(JsonObject o) {
   jc["min_start_charge"] = c.min_start_charge;
   jc["health_factor"] = c.health_factor;
   if (seq.phase() != bench::Phase::IDLE) {
-    char j[bench::RESULT_JSON_LEN];
+    static char j[bench::RESULT_JSON_LEN];  // loop task only; too big for its stack
     bench::result_json(seq.result(), j, sizeof j);
     o["result"] = serialized(String(j));
   }
@@ -294,8 +417,13 @@ void bench_status_json(JsonObject o) {
   u["connected"] = upsHid.connected();
   const char* keys[][2] = {{"status", "ups.status"}, {"charge", "battery.charge"}, {"batt_v", "battery.voltage"},
                            {"runtime_s", "battery.runtime"}, {"load_pct", "ups.load"}, {"input_v", "input.voltage"},
-                           {"model", "ups.model"}, {"serial", "ups.serial"}};
+                           {"model", "ups.model"}};
   for (auto& k : keys) if (st.get(k[1])) u[k[0]] = st.get(k[1]);
+  u["id_ready"] = ident.ready;
+  u["serial"] = ident.serial;
+  u["name"] = ident.name;
+  JsonObject jn = o["names"].to<JsonObject>();
+  for (auto& x : names) jn[x.first] = x.second;
   JsonArray pl = o["plugs"].to<JsonArray>();
   plug_json(pl.add<JsonObject>(), 0);
   plug_json(pl.add<JsonObject>(), 1);

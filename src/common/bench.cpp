@@ -31,6 +31,16 @@ const char* verdict_name(Verdict v) {
   return "?";
 }
 
+const char* health_name(Health h) {
+  switch (h) {
+    case Health::NOT_JUDGED: return "";
+    case Health::UNCLEAR: return "unclear";
+    case Health::OK: return "ok";
+    case Health::WEAK: return "weak";
+  }
+  return "?";
+}
+
 static constexpr uint32_t PREP_TIMEOUT_S = 60;
 static constexpr uint32_t CUT_TIMEOUT_S = 30;
 static constexpr uint32_t RESEND_MS = 5000;
@@ -38,6 +48,39 @@ static constexpr uint32_t TIMED_RETURN_S = 120;  // timed run, UPS alive: OL mus
 static constexpr uint32_t SAG_AT_S = 15, EST_AT_S = 20;
 
 static bool known(float v) { return std::isfinite(v) && v >= 0; }
+
+// Below this many points of charge lost, gauge steps and the surface charge
+// coming off a float-charged battery look like a fast drop.
+static constexpr float HEALTH_MIN_DROP = 10.0f;
+// The run says something good only if the UPS expected to use this much.
+static constexpr float HEALTH_MIN_PREDICTED = 10.0f;
+// With next to no load the UPS's estimate ignores the inverter's own draw (13 h
+// on a Back-UPS RS 700G), so a healthy battery drops several times faster too.
+static constexpr float HEALTH_LOW_LOAD_FACTOR = 10.0f;
+static constexpr float LOW_LOAD_W = 20.0f, LOW_LOAD_PCT = 5.0f;
+
+void judge_health(const Config& cfg, Result& r) {
+  r.health = Health::NOT_JUDGED;
+  r.charge_drop = r.predicted_drop = -1;
+  if (!known(r.base_charge) || !known(r.end_charge)) return;
+  r.charge_drop = r.base_charge > r.end_charge ? r.base_charge - r.end_charge : 0;
+  // The lower of the two estimates gives the battery the benefit of the doubt.
+  float est = r.base_runtime_s;
+  if (known(r.est_runtime_s) && r.est_runtime_s > 0 && (est <= 0 || r.est_runtime_s < est)) est = r.est_runtime_s;
+  if (!(known(est) && est > 0)) return;
+  r.predicted_drop = r.base_charge * r.ob_s / est;
+  if (r.predicted_drop > r.base_charge) r.predicted_drop = r.base_charge;
+  if (!(cfg.health_factor > 0)) return;
+  bool low_load = known(r.base_out_w) ? r.base_out_w < LOW_LOAD_W : known(r.base_load_pct) && r.base_load_pct < LOW_LOAD_PCT;
+  // A load on an outlet the plug doesn't measure still counts as load.
+  if (low_load && known(r.base_load_pct) && r.base_load_pct >= LOW_LOAD_PCT) low_load = false;
+  float factor = cfg.health_factor;
+  if (low_load && factor < HEALTH_LOW_LOAD_FACTOR) factor = HEALTH_LOW_LOAD_FACTOR;
+  float pred = r.predicted_drop < 1 ? 1 : r.predicted_drop;  // the gauge moves in whole points
+  if (r.charge_drop >= HEALTH_MIN_DROP && r.charge_drop >= factor * pred) r.health = Health::WEAK;
+  else if (r.predicted_drop >= HEALTH_MIN_PREDICTED) r.health = Health::OK;
+  else r.health = Health::UNCLEAR;
+}
 
 static void fmt_dur(char* b, size_t n, uint32_t s) {
   if (s >= 3600) snprintf(b, n, "%luh %02lum", (unsigned long)(s / 3600), (unsigned long)(s % 3600 / 60));
@@ -213,6 +256,7 @@ void Sequencer::tick(const Input& in, IO& io) {
         res_.base_charge = in.charge;
         res_.base_batt_v = in.batt_v;
         res_.base_runtime_s = in.runtime_s;
+        res_.base_load_pct = in.load_pct;
         io.set_plug(PLUG_IN, false, failsafe_s());
         enter(Phase::CUT, now);
         if (cfg_.have_output_plug) evf(io, "Bench: cutting wall power, load %.0f W, battery %.0f%%", res_.base_out_w, in.charge);
@@ -367,6 +411,22 @@ void Sequencer::tick(const Input& in, IO& io) {
                        res_.base_charge, res_.end_charge, res_.end_batt_v);
             snprintf(res_.reason, sizeof res_.reason, "%s", b);
           }
+          if (cfg_.mode == Mode::TIMED) {
+            judge_health(cfg_, res_);
+            size_t n = strlen(res_.reason);
+            char pd[16];
+            snprintf(pd, sizeof pd, res_.predicted_drop < 1 ? "under 1" : "%.0f", res_.predicted_drop);
+            if (res_.health == Health::WEAK) {
+              v = Verdict::FAIL;
+              snprintf(res_.summary, sizeof res_.summary, "BATTERY WEAK: charge fell %.0f, expected %s", res_.charge_drop, pd);
+              snprintf(res_.reason + n, sizeof res_.reason - n, "; BATTERY WEAK: lost %.0f points of charge, the UPS's estimate predicted %s",
+                       res_.charge_drop, pd);
+            } else if (res_.health == Health::OK) {
+              snprintf(res_.reason + n, sizeof res_.reason - n, "; charge fell in line with the UPS's estimate");
+            } else if (res_.health == Health::UNCLEAR) {
+              snprintf(res_.reason + n, sizeof res_.reason - n, "; too short a run to judge the battery");
+            }
+          }
         } else if (pe >= TIMED_RETURN_S) {
           v = Verdict::FAIL;
           snprintf(res_.summary, sizeof res_.summary, "did not return to line power");
@@ -479,6 +539,10 @@ size_t result_json(const Result& r, char* out, size_t len) {
   jnum(p, end, "end_charge", r.end_charge, 0);
   jnum(p, end, "end_batt_v", r.end_batt_v, 1);
   jnum(p, end, "energy_wh", r.energy_wh > 0 ? r.energy_wh : -1, 1);
+  jnum(p, end, "base_load_pct", r.base_load_pct, 0);
+  jstr(p, end, "health", health_name(r.health));
+  jnum(p, end, "charge_drop", r.charge_drop, 0);
+  jnum(p, end, "predicted_drop", r.predicted_drop, 1);
   jnum(p, end, "avg_w", r.avg_w > 0 ? r.avg_w : -1, 1);
   if (p < end) p += snprintf(p, end - p, "\"died\":%s,", r.died ? "true" : "false");
   if (p > end) p = end;

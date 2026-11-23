@@ -206,7 +206,8 @@ While wall power is off the input plug runs a failsafe timer, so it switches its
    <div><label>Never stay on battery longer than (h)</label><input name="max_h" id="max_h" type="number" min="0.1" step="0.1"></div></div>
   <div class="row"><div><label>Keep logging the recharge (min)</label><input name="recharge_min" id="recharge_min" type="number" min="0" step="1"></div>
    <div><label>Sample every (s)</label><input name="sample_s" id="sample_s" type="number" min="2" max="60" step="1"></div></div>
-  <div class="row"><div><label>Minimum charge to start (%)</label><input name="min_charge" id="min_charge" type="number" min="0" max="100" step="1"></div><div></div></div>
+  <div class="row"><div><label>Minimum charge to start (%)</label><input name="min_charge" id="min_charge" type="number" min="0" max="100" step="1"></div>
+   <div><label>Timed: fail if charge falls this many × faster than predicted (0 = off)</label><input name="health_factor" id="health_factor" type="number" min="0" max="100" step="0.5"></div></div>
   <div class="btns"><input type="submit" id="startb" value="Start test"><button type="button" class="sec" onclick="defs()">Defaults</button></div></form>
   <div class="small" style="margin-top:8px">Timed: a battery-health run. Compare the energy delivered and the voltage curve between runs at the same load.
   Until it dies: when it shuts down the Watcher waits the set time, restores wall power, and checks the UPS reappears on USB and powers the load plug again.</div></div>
@@ -239,14 +240,16 @@ async function savePlugs(e){e.preventDefault();await post('/api/bench/plugs',new
 function plugRow(name,p){if(!p.configured)return'<tr><td class="k">'+name+'</td><td class="small">not configured</td></tr>';
  var s=p.reachable?('<span class="badge '+(p.on?'ok':'mut')+'">'+(p.on?'ON':'OFF')+'</span> '+n(p.watts,1,' W')+(p.volts!=null?' · '+n(p.volts,1,' V'):'')):'<span class="badge bad">no answer</span>';
  return '<tr><td class="k">'+name+'</td><td>'+s+'<div class="small">'+esc(p.host)+(p.gen?' · Gen'+p.gen+' '+esc(p.model):'')+(p.err?' · '+esc(p.err):'')+(p.pending?' · sending…':'')+'</div></td></tr>'}
+function hl(r){return r.health=='weak'?'<span class="badge bad">WEAK</span>':r.health=='ok'?'<span class="badge ok">OK</span>':r.health=='unclear'?'<span class="badge mut">run too short to say</span>':'–'}
 function rkRows(r){if(!r)return'';var t=[['Load (on line)',n(r.base_out_w,1,' W')+(r.base_in_w!=null?' · UPS drew '+n(r.base_in_w,1,' W'):'')],['Battery before',n(r.base_charge,0,'%')+' · '+n(r.base_batt_v,1,' V')+' · UPS estimate '+dur(r.base_runtime_s)],
  ['Transfer to battery',r.ob_s>0?r.transfer_s+' s':'–'],['Time on battery',dur(r.ob_s)],['Low battery after',dur(r.lb_s)],['UPS runtime estimate after transfer',dur(r.est_runtime_s)],
  ['Voltage drop at transfer',n(r.sag_v,2,' V')],['Battery at the end',n(r.end_charge,0,'%')+' · '+n(r.end_batt_v,1,' V')+' (min '+n(r.min_batt_v,1,' V')+')'],
+ ['Charge lost',n(r.charge_drop,0,' points')+(r.predicted_drop!=null?' · UPS estimate predicted '+(r.predicted_drop<1?'under 1':n(r.predicted_drop,0)):'')],['Battery',hl(r)],
  ['Energy to the load',n(r.energy_wh,1,' Wh')+(r.avg_w?' · avg '+n(r.avg_w,1,' W'):'')],['Died',r.died?'yes: '+esc(r.death_by):'no'],
  ['Back on USB after power returned',r.usb_back_s!=null?r.usb_back_s+' s':'–'],['Output back after power returned',r.out_back_s!=null?r.out_back_s+' s':'–']];
  return t.map(function(x){return'<tr><td class="k">'+x[0]+'</td><td>'+x[1]+'</td></tr>'}).join('')}
 function fillCfg(c){if(cfgLoaded)return;cfgLoaded=true;$('mode').value=c.mode;$('duration_min').value=Math.round(c.duration_s/60);$('rest_min').value=Math.round(c.rest_s/60);
- $('return_min').value=Math.round(c.return_timeout_s/60);$('max_h').value=(c.max_ob_s/3600).toFixed(1);$('recharge_min').value=Math.round(c.recharge_log_s/60);$('sample_s').value=c.sample_s;$('min_charge').value=c.min_start_charge;modeUi()}
+ $('return_min').value=Math.round(c.return_timeout_s/60);$('max_h').value=(c.max_ob_s/3600).toFixed(1);$('recharge_min').value=Math.round(c.recharge_log_s/60);$('sample_s').value=c.sample_s;$('min_charge').value=c.min_start_charge;$('health_factor').value=c.health_factor;modeUi()}
 async function loadSamples(stored){if(fetching)return;if(stored<rows.length)rows=[];if(stored==rows.length){draw();return}fetching=true;
  try{var r=await fetch('/api/bench/samples?from='+rows.length);var t=await r.text();t.split('\n').forEach(function(l){if(!l)return;var a=l.split(',');rows.push(a.map(function(x,i){return i==1?x:x===''?null:+x}))})}catch(e){}
  fetching=false;draw()}
@@ -265,8 +268,8 @@ function draw(){var c=$('cv'),W=c.clientWidth,H=c.clientHeight,dpr=window.device
  line(13,'#f39c12',0,wmax,1.2);line(8,'#2ecc71',0,100,1.8);line(9,'#4ea1ff',vmin,vmax,2);
  g.fillStyle='#f39c12';g.textAlign='left';g.fillText('load axis 0–'+wmax+' W',L+4,T+12)}
 async function loadResults(){try{var r=await fetch('/api/bench/results');var a=await r.json();
- var h='<tr><th>Started</th><th>Mode</th><th>Verdict</th><th>On battery</th><th>Load</th><th>Energy</th><th>LB after</th><th>Est. runtime</th><th>Drop</th><th>Back (out/USB)</th><th>Details</th></tr>';
- a.reverse().forEach(function(r){var d=r.start?new Date(r.start*1000).toLocaleString():'–';h+='<tr><td>'+d+'</td><td>'+(r.mode=='timed'?'timed '+dur(r.duration_s):'to death')+'</td><td><span class="badge '+vcls(r.verdict)+'">'+r.verdict+'</span></td><td>'+dur(r.ob_s)+'</td><td>'+n(r.base_out_w,0,' W')+'</td><td>'+n(r.energy_wh,1,' Wh')+'</td><td>'+dur(r.lb_s)+'</td><td>'+dur(r.est_runtime_s)+'</td><td>'+n(r.sag_v,2,' V')+'</td><td>'+(r.died?(r.out_back_s!=null?r.out_back_s+'s':'–')+' / '+(r.usb_back_s!=null?r.usb_back_s+'s':'–'):'')+'</td><td class="small">'+esc(r.reason)+'</td></tr>'});
+ var h='<tr><th>Started</th><th>Mode</th><th>Verdict</th><th>On battery</th><th>Load</th><th>Energy</th><th>LB after</th><th>Est. runtime</th><th>Drop</th><th>Battery</th><th>Back (out/USB)</th><th>Details</th></tr>';
+ a.reverse().forEach(function(r){var d=r.start?new Date(r.start*1000).toLocaleString():'–';h+='<tr><td>'+d+'</td><td>'+(r.mode=='timed'?'timed '+dur(r.duration_s):'to death')+'</td><td><span class="badge '+vcls(r.verdict)+'">'+r.verdict+'</span></td><td>'+dur(r.ob_s)+'</td><td>'+n(r.base_out_w,0,' W')+'</td><td>'+n(r.energy_wh,1,' Wh')+'</td><td>'+dur(r.lb_s)+'</td><td>'+dur(r.est_runtime_s)+'</td><td>'+n(r.sag_v,2,' V')+'</td><td>'+hl(r)+'</td><td>'+(r.died?(r.out_back_s!=null?r.out_back_s+'s':'–')+' / '+(r.usb_back_s!=null?r.usb_back_s+'s':'–'):'')+'</td><td class="small">'+esc(r.reason)+'</td></tr>'});
  $('res').innerHTML=a.length?h:'<tr><td class="small">No tests yet.</td></tr>'}catch(e){}}
 async function tick(){try{var r=await fetch('/api/bench');var d=await r.json();fillCfg(d.cfg);
  $('ph').innerHTML='<span class="badge '+(d.active?(d.phase_id>=3&&d.phase_id<=4?'bad':'warn'):'mut')+'">'+esc(d.phase)+'</span>';

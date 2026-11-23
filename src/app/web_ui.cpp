@@ -338,6 +338,9 @@ static void handle_bench_start() {
   if (c.mode == bench::Mode::TIMED && c.duration_s > c.max_ob_s) c.max_ob_s = c.duration_s;
   if (c.min_start_charge < 0) c.min_start_charge = 0;
   if (c.min_start_charge > 100) c.min_start_charge = 100;
+  c.health_factor = num("health_factor", c.health_factor);
+  if (!(c.health_factor >= 0)) c.health_factor = 0;
+  if (c.health_factor > 100) c.health_factor = 100;
   String why;
   if (bench_start(c, why)) server.send(200, "text/plain", "started");
   else server.send(409, "text/plain", "Not started: " + why);

@@ -66,7 +66,7 @@ class AppIO : public bench::IO {
   }
   void event(const char* m) override { events.add("%s", m); }
   void finished(const bench::Result& r) override {
-    char j[1024];
+    char j[bench::RESULT_JSON_LEN];
     bench::result_json(r, j, sizeof j);
     append_result(j);
     set_active_flag(false);
@@ -152,7 +152,7 @@ void bench_begin() {
       }
       f.close();
     }
-    char j[1024];
+    char j[bench::RESULT_JSON_LEN];
     bench::result_json(r, j, sizeof j);
     append_result(j);
     set_active_flag(false);
@@ -182,6 +182,7 @@ bench::Config bench_saved_config() {
     c.recharge_log_s = p.getUInt("rech", c.recharge_log_s);
     c.sample_s = p.getUInt("samp", c.sample_s);
     c.min_start_charge = p.getUChar("minchg", c.min_start_charge);
+    c.health_factor = p.getFloat("hfac", c.health_factor);
     p.end();
   }
   return c;
@@ -198,6 +199,7 @@ static void save_config(const bench::Config& c) {
   p.putUInt("rech", c.recharge_log_s);
   p.putUInt("samp", c.sample_s);
   p.putUChar("minchg", c.min_start_charge);
+  p.putFloat("hfac", c.health_factor);
   p.end();
 }
 
@@ -229,7 +231,7 @@ void bench_reset() { seq.reset(); }
 void bench_default_config() {
   Preferences p;
   if (!p.begin(NS, false)) return;
-  for (auto k : {"mode", "dur", "rest", "ret", "max", "rech", "samp", "minchg"}) p.remove(k);
+  for (auto k : {"mode", "dur", "rest", "ret", "max", "rech", "samp", "minchg", "hfac"}) p.remove(k);
   p.end();
 }
 
@@ -281,8 +283,9 @@ void bench_status_json(JsonObject o) {
   jc["recharge_log_s"] = c.recharge_log_s;
   jc["sample_s"] = c.sample_s;
   jc["min_start_charge"] = c.min_start_charge;
+  jc["health_factor"] = c.health_factor;
   if (seq.phase() != bench::Phase::IDLE) {
-    char j[1024];
+    char j[bench::RESULT_JSON_LEN];
     bench::result_json(seq.result(), j, sizeof j);
     o["result"] = serialized(String(j));
   }

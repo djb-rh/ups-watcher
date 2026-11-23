@@ -163,6 +163,14 @@ Two kinds of test:
   battery-health run: compare energy delivered (Wh), the voltage curve, the
   voltage drop at the transfer and the UPS's own runtime estimate between
   runs at the same load.
+  The run also judges the battery: it FAILs as *BATTERY WEAK* if the charge
+  fell at least 10 points and at least 3 times (a setting, 0 = off) faster
+  than the UPS's own runtime estimate predicted. With almost no load the
+  estimate ignores the inverter's own draw, so there the limit is 10 times.
+  *OK* needs a run long enough that the UPS expected to use 10 points;
+  anything shorter that shows no fast drop is "too short to judge". The
+  charge is the UPS's own estimate, and these limits come from one real run
+  and simulation, so treat a single WEAK as a reason to run it again.
 * **Until it dies**: run until the UPS shuts down, keep wall power off for a
   set time, switch it back on, and check that the UPS reappears on USB *and*
   powers the load again within a timeout. A UPS that wakes up on USB but
@@ -195,7 +203,8 @@ no outlet collection, so no per-outlet switching was found over USB.
 API: `GET /api/bench` (state, plugs, current result), `GET /api/bench/samples?from=N`
 (CSV rows from N), `GET /api/bench/log.csv`, `GET /api/bench/results`;
 `POST /api/bench/start` (`mode`=timed|to_death, `duration_min`, `rest_min`,
-`return_min`, `max_h`, `recharge_min`, `sample_s`, `min_charge`),
+`return_min`, `max_h`, `recharge_min`, `sample_s`, `min_charge`,
+`health_factor`),
 `/api/bench/abort`, `/api/bench/clear`, `/api/bench/defaults`, `/api/bench/plug` (`id`=0 input|1 output, `on`=0|1),
 `/api/bench/plugs` (`in`, `out` hosts). The sequencer is `src/common/bench.cpp`
 (plain C++, covered by `test/test_bench`), the plug client `src/app/shelly.cpp`.

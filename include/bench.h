@@ -27,6 +27,11 @@ const char* phase_name(Phase p);
 enum class Verdict : uint8_t { NONE = 0, PASS, FAIL, ABORTED, ERROR };
 const char* verdict_name(Verdict v);
 
+// What a timed run says about the battery. UNCLEAR: nothing alarming, but the
+// run was too short (or the estimate unusable) to call the battery good.
+enum class Health : uint8_t { NOT_JUDGED = 0, UNCLEAR, OK, WEAK };
+const char* health_name(Health h);
+
 struct Config {
   Mode mode = Mode::TIMED;
   uint32_t duration_s = 600;         // TIMED: time on battery
@@ -37,6 +42,7 @@ struct Config {
   uint32_t sample_s = 5;             // log interval
   uint32_t settle_s = 15;            // PREP: baseline averaging time
   int min_start_charge = 90;         // refuse to start below this battery.charge
+  float health_factor = 3.0f;        // TIMED: charge falling this many times faster than the UPS predicted = FAIL; 0 = off
   float out_volts_min = 90.0f;       // output plug voltage below this = UPS output dead
   uint32_t out_lost_s = 6;           // output plug gone this long = output dead
   bool have_output_plug = true;
@@ -77,7 +83,7 @@ struct Sample {
 
 struct Result {
   Verdict verdict = Verdict::NONE;
-  char reason[120] = "";
+  char reason[220] = "";
   char summary[48] = "";            // short form for the event log
   Mode mode = Mode::TIMED;
   uint32_t start_epoch = 0;
@@ -92,6 +98,10 @@ struct Result {
   float sag_v = -1;                 // battery volts on line minus volts 15 s into the discharge
   float min_batt_v = -1, end_charge = -1, end_batt_v = -1;
   float energy_wh = 0, avg_w = 0;
+  float base_load_pct = -1;         // ups.load before the cut
+  Health health = Health::NOT_JUDGED;
+  float charge_drop = -1;           // points of battery.charge lost on battery
+  float predicted_drop = -1;        // points the UPS's own runtime estimate predicted
   bool died = false;
   char death_by[48] = "";
   // coming back
@@ -158,6 +168,12 @@ class Sequencer {
   char abort_why_[64] = "";
 };
 
+// Judges a timed run that lasted: compares the charge lost with what the UPS's
+// own runtime estimate predicted. Fills charge_drop / predicted_drop / health.
+void judge_health(const Config& cfg, Result& r);
+
+// Buffer size result_json needs.
+static constexpr size_t RESULT_JSON_LEN = 1536;
 // Formats a result as one line of JSON (for the results file and the API).
 size_t result_json(const Result& r, char* out, size_t len);
 // CSV header and one row.

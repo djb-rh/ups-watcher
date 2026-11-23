@@ -21,6 +21,7 @@ struct World : IO {
   float drain_per_s = 0.1f;       // % per second on battery
   int usb_delay_s = 4, out_delay_s = 3, plug_boot_s = 8;
   float load_w = 60;
+  float est_mult = 1;             // the UPS's runtime estimate / the truth
 
   // state
   uint32_t t = 0;                 // seconds
@@ -92,8 +93,8 @@ struct World : IO {
     in.low_batt = in.on_battery && charge < 10;
     in.charge = dead ? -1 : charge;
     in.batt_v = dead ? -1 : 11.0f + 0.025f * charge + (online ? 0.6f : 0);
-    in.runtime_s = dead ? -1 : charge * 30;
-    in.load_pct = 14;
+    in.runtime_s = dead ? -1 : charge / drain_per_s * est_mult;
+    in.load_pct = load_w / 4.2f;
     in.in.configured = true; in.in.reachable = true; in.in.on = in_on;
     in.in.watts = in_on ? (dead ? 0 : load_w + 8) : 0;
     in.in.volts = 121;
@@ -179,6 +180,7 @@ void test_timed_pass() {
   TEST_ASSERT_FLOAT_WITHIN(0.5f, 5.0f, w.res.energy_wh);  // 60 W x 5 min
   TEST_ASSERT_FLOAT_WITHIN(1.5f, 70.0f, w.res.end_charge);
   TEST_ASSERT_TRUE(w.res.est_runtime_s > 0);
+  TEST_ASSERT_EQUAL(Health::OK, w.res.health);   // the estimate was honest
   TEST_ASSERT_TRUE(w.in_on);
   TEST_ASSERT_TRUE(w.last_failsafe >= 300 && w.last_failsafe < 600);
 }
@@ -301,12 +303,94 @@ void test_manual_restore_respected() {
   TEST_ASSERT_TRUE(w.in_on);
 }
 
+static Result run_of(float c0, float c1, float est, uint32_t ob, float w, float pct) {
+  Result r;
+  r.base_charge = c0; r.end_charge = c1; r.base_runtime_s = est; r.est_runtime_s = est;
+  r.ob_s = ob; r.base_out_w = w; r.base_load_pct = pct;
+  return r;
+}
+static Health judged(Result r, float factor = 3) {
+  Config c;
+  c.health_factor = factor;
+  judge_health(c, r);
+  return r.health;
+}
+
+void test_health_rules() {
+  // The first real run: Back-UPS RS 700G, 2019 battery, 1 min, no load.
+  TEST_ASSERT_EQUAL(Health::WEAK, judged(run_of(98, 69, 46452, 60, 0, 0)));
+  // Healthy battery, no load, an hour: the inverter makes it fall ~3x faster
+  // than a 13 h estimate. Not weak, and nothing to boast about.
+  TEST_ASSERT_EQUAL(Health::UNCLEAR, judged(run_of(100, 75, 46452, 3600, 0, 0)));
+  // Same minute with a battery that barely moved.
+  TEST_ASSERT_EQUAL(Health::UNCLEAR, judged(run_of(100, 97, 46452, 60, 0, 0)));
+  // 100 W, 10 of an estimated 40 min.
+  TEST_ASSERT_EQUAL(Health::OK, judged(run_of(100, 74, 2400, 600, 100, 24)));
+  TEST_ASSERT_EQUAL(Health::OK, judged(run_of(100, 40, 2400, 600, 100, 24)));   // 2.4x: tolerated
+  TEST_ASSERT_EQUAL(Health::WEAK, judged(run_of(100, 24, 2400, 600, 100, 24))); // 3x
+  // The limits: stricter, off, no estimate, no charge.
+  TEST_ASSERT_EQUAL(Health::WEAK, judged(run_of(100, 40, 2400, 600, 100, 24), 2));
+  TEST_ASSERT_EQUAL(Health::NOT_JUDGED, judged(run_of(100, 24, 2400, 600, 100, 24), 0));
+  TEST_ASSERT_EQUAL(Health::NOT_JUDGED, judged(run_of(100, 24, -1, 600, 100, 24)));
+  TEST_ASSERT_EQUAL(Health::NOT_JUDGED, judged(run_of(100, -1, 2400, 600, 100, 24)));
+  // Load on an outlet the plug doesn't measure: not a no-load run.
+  TEST_ASSERT_EQUAL(Health::WEAK, judged(run_of(100, 50, 6000, 600, 0, 24)));
+  // The estimate collapsing just after the transfer favours the battery.
+  Result r = run_of(100, 74, 46452, 600, 100, 24);
+  r.est_runtime_s = 2400;
+  TEST_ASSERT_EQUAL(Health::OK, judged(r));
+  r.est_runtime_s = -1;
+  TEST_ASSERT_EQUAL(Health::WEAK, judged(r));
+}
+
+void test_weak_battery_fails_timed_run() {
+  World w;
+  w.est_mult = 10;   // the UPS promises ten times what the battery has
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why), why);
+  w.run(sq, 1000);
+  TEST_ASSERT_EQUAL(Verdict::FAIL, w.res.verdict);
+  TEST_ASSERT_EQUAL(Health::WEAK, w.res.health);
+  TEST_ASSERT_FALSE(w.res.died);
+  TEST_ASSERT_TRUE(w.in_on);
+  TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "BATTERY WEAK: lost 30 points"));
+  TEST_ASSERT_TRUE(has_event(w, "Bench verdict FAIL: BATTERY WEAK"));
+  // Off: same battery, only "lasted and came back" is judged.
+  World w2;
+  w2.est_mult = 10;
+  Config c = quick_cfg(Mode::TIMED);
+  c.health_factor = 0;
+  Sequencer sq2;
+  TEST_ASSERT_TRUE_MESSAGE(sq2.start(c, w2.snap(), w2, why, sizeof why), why);
+  w2.run(sq2, 1000);
+  TEST_ASSERT_EQUAL(Verdict::PASS, w2.res.verdict);
+}
+
+// Worst-case text must still be complete JSON.
+void test_json_fits() {
+  Result r;
+  memset(r.reason, '"', sizeof r.reason - 1);
+  memset(r.summary, '"', sizeof r.summary - 1);
+  memset(r.death_by, '"', sizeof r.death_by - 1);
+  r.base_charge = r.base_batt_v = r.base_runtime_s = r.base_out_w = r.base_in_w = 123456.7f;
+  r.est_runtime_s = r.sag_v = r.min_batt_v = r.end_charge = r.end_batt_v = r.energy_wh = r.avg_w = 123456.7f;
+  r.charge_drop = r.predicted_drop = r.base_load_pct = 123456.7f;
+  r.start_epoch = r.duration_s = r.transfer_s = r.ob_s = 4000000000u;
+  r.lb_s = r.usb_back_s = r.out_back_s = r.online_back_s = 2000000000;
+  r.health = Health::UNCLEAR;
+  char j[RESULT_JSON_LEN];
+  size_t n = result_json(r, j, sizeof j);
+  TEST_ASSERT_TRUE(n < sizeof j - 8);
+  TEST_ASSERT_NOT_NULL(strstr(j, "\"online_back_s\":2000000000}"));
+}
+
 void test_formatting() {
   Result r;
   r.verdict = Verdict::FAIL;
   snprintf(r.reason, sizeof r.reason, "a \"quoted\" reason");
   r.ob_s = 61; r.energy_wh = 2.5f; r.lb_s = -1;
-  char j[1024];
+  char j[RESULT_JSON_LEN];
   result_json(r, j, sizeof j);
   TEST_ASSERT_NOT_NULL(strstr(j, "\"verdict\":\"FAIL\""));
   TEST_ASSERT_NOT_NULL(strstr(j, "a \\\"quoted\\\" reason"));
@@ -334,6 +418,9 @@ int main(int, char**) {
   RUN_TEST(test_late_cut_after_error);
   RUN_TEST(test_failsafe_outlasts_rest);
   RUN_TEST(test_manual_restore_respected);
+  RUN_TEST(test_health_rules);
+  RUN_TEST(test_weak_battery_fails_timed_run);
+  RUN_TEST(test_json_fits);
   RUN_TEST(test_formatting);
   return UNITY_END();
 }

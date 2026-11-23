@@ -172,25 +172,31 @@ Each run logs a sample every few seconds (charge, battery voltage, runtime
 estimate, load, plug watts and volts) to flash; the page charts it live and
 `/api/bench/log.csv` downloads it. The last 20 results are kept.
 
-Safety: while wall power is off the input plug runs its own timer
-(Shelly `toggle_after` / `timer`) set a little past the longest the test can
-need, so it switches itself back on even if the Watcher dies. If the Watcher
-restarts mid-test it switches wall power back on at boot and records the run
-as interrupted. Abort always restores wall power. A test refuses to start
-below a minimum charge (90% by default) and never stays on battery longer
-than a set maximum (4 h by default).
+Safety: every cut, including the manual *Wall power off* button (10 minutes),
+carries the plug's own flip-back timer (Shelly `toggle_after` / `timer`), set
+past the longest the test can need. That timer lives in the plug's RAM: **it
+is lost if the plug itself loses power**, so set the input plug to power up
+*on* (Shelly's `initial_state`; a new Plug US Gen4 came set to *off*, which
+leaves the UPS on battery after any blip in house power). Every way a test
+can end sends "on", and the Watcher remembers across restarts that it owes
+the plug an "on" until it has seen it on. If the plug comes back on by itself
+during the rest period the tester does not cut it again. A test refuses to
+start below a minimum charge (90% by default) and never stays on battery
+longer than a set maximum (4 h by default).
 
-APC's own self-tests are no substitute: the quick test lasts seconds, and the
-deep test (`test.battery.start.deep`, experimental on Back-UPS RS) is a
-runtime calibration that returns to line power by itself instead of running
-the battery flat. Over USB this Back-UPS RS 700G offers no per-outlet
-switching; its master/controlled outlets switch themselves by load.
+Without an output plug only the USB connection is judged, so a UPS that wakes
+up with its outlets off would **pass**.
+
+The UPS's own self-tests are no substitute. The quick test lasts seconds; the
+deep test (`test.battery.start.deep`) is marked experimental for Back-UPS RS
+by NUT and has not been tried here. The Back-UPS RS 700G's HID descriptor has
+no outlet collection, so no per-outlet switching was found over USB.
 
 API: `GET /api/bench` (state, plugs, current result), `GET /api/bench/samples?from=N`
 (CSV rows from N), `GET /api/bench/log.csv`, `GET /api/bench/results`;
 `POST /api/bench/start` (`mode`=timed|to_death, `duration_min`, `rest_min`,
 `return_min`, `max_h`, `recharge_min`, `sample_s`, `min_charge`),
-`/api/bench/abort`, `/api/bench/clear`, `/api/bench/plug` (`id`=0 input|1 output, `on`=0|1),
+`/api/bench/abort`, `/api/bench/clear`, `/api/bench/defaults`, `/api/bench/plug` (`id`=0 input|1 output, `on`=0|1),
 `/api/bench/plugs` (`in`, `out` hosts). The sequencer is `src/common/bench.cpp`
 (plain C++, covered by `test/test_bench`), the plug client `src/app/shelly.cpp`.
 

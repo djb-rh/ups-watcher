@@ -137,6 +137,7 @@ class Sequencer {
   void log(const Input& in, IO& io);
   void evf(IO& io, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   bool out_powered(const Input& in) const;
+  void set_avg();
 
   Config cfg_;
   Result res_;
@@ -152,6 +153,8 @@ class Sequencer {
   float last_e_w_ = -1;
   bool sag_done_ = false, verdict_known_ = false;
   bool abort_now_ = false;
+  bool reported_ = false;    // finished() already called
+  uint32_t in_on_ms_ = 0;    // RESTING: when the input plug was first seen on
   char abort_why_[64] = "";
 };
 

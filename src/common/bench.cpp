@@ -55,7 +55,8 @@ void Sequencer::evf(IO& io, const char* fmt, ...) {
 }
 
 uint32_t Sequencer::failsafe_s() const {
-  if (cfg_.mode == Mode::TIMED) return cfg_.duration_s + CUT_TIMEOUT_S + 120;
+  // Both modes can end in a rest period (a timed run may die early).
+  if (cfg_.mode == Mode::TIMED) return cfg_.duration_s + cfg_.rest_s + CUT_TIMEOUT_S + 120;
   return cfg_.max_ob_s + cfg_.rest_s + CUT_TIMEOUT_S + 120;
 }
 
@@ -100,7 +101,8 @@ bool Sequencer::start(const Config& cfg, const Input& in, IO& io, char* why, siz
   acc_n_ = 0;
   last_e_ms_ = 0;
   last_e_w_ = -1;
-  sag_done_ = verdict_known_ = false;
+  sag_done_ = verdict_known_ = reported_ = abort_now_ = false;
+  in_on_ms_ = 0;
   enter(Phase::PREP, in.now_ms);
   if (!in.in.on) io.set_plug(PLUG_IN, true, 0);
   if (in.out.configured && !in.out.on) io.set_plug(PLUG_OUT, true, 0);
@@ -135,15 +137,21 @@ void Sequencer::finish(Verdict v, const char* reason, IO& io, const Input& in, c
   res_.verdict = v;
   if (summary) snprintf(res_.summary, sizeof res_.summary, "%s", summary);
   if (reason && reason != res_.reason) snprintf(res_.reason, sizeof res_.reason, "%s", reason);
-  if (res_.ob_s > 0 && res_.energy_wh > 0) res_.avg_w = res_.energy_wh * 3600.0f / res_.ob_s;
-  // Whatever happened, wall power goes back on.
-  if (!(in.in.reachable && in.in.on)) io.set_plug(PLUG_IN, true, 0);
+  set_avg();
+  // Whatever happened, wall power goes back on. Always send it, even if the
+  // plug last reported "on": an "off" may still be queued or on its way, and
+  // only a newer command replaces it.
+  io.set_plug(PLUG_IN, true, 0);
   log(in, io);
   enter(Phase::DONE, in.now_ms);
   if (!res_.summary[0]) snprintf(res_.summary, sizeof res_.summary, "%.47s", res_.reason);
   if (verdict_known_) evf(io, "Bench test finished, recharge log done");
   else evf(io, "Bench test %s: %s", verdict_name(v), res_.summary);
-  io.finished(res_);
+  if (!reported_) { reported_ = true; io.finished(res_); }
+}
+
+void Sequencer::set_avg() {
+  if (res_.ob_s > 0 && res_.energy_wh > 0) res_.avg_w = res_.energy_wh * 3600.0f / res_.ob_s;
 }
 
 // Takes effect on the next tick, which has a fresh snapshot to finish with.
@@ -311,7 +319,16 @@ void Sequencer::tick(const Input& in, IO& io) {
     }
 
     case Phase::RESTING: {
-      if (resend && in.in.reachable && in.in.on) { last_cmd_ms_ = now; io.set_plug(PLUG_IN, false, failsafe_s()); }
+      // Wall power came back by itself: someone pressed the plug's button, or
+      // its timer ran out. Never cut it again; judge the recovery from here.
+      if (in.in.reachable && in.in.on) { if (!in_on_ms_) in_on_ms_ = now ? now : 1; }
+      else in_on_ms_ = 0;
+      if (in_on_ms_ && now - in_on_ms_ >= 4000 && pe < cfg_.rest_s) {
+        restore_ms_ = now;
+        enter(Phase::RESTORE, now);
+        evf(io, "Bench: wall power came back early, not cutting it again");
+        break;
+      }
       if (pe >= cfg_.rest_s) {
         io.set_plug(PLUG_IN, true, 0);
         restore_ms_ = now;
@@ -398,7 +415,13 @@ void Sequencer::tick(const Input& in, IO& io) {
         res_.verdict = v;
         verdict_known_ = true;
         evf(io, "Bench verdict %s: %s", verdict_name(v), res_.summary);
-        if (cfg_.recharge_log_s) enter(Phase::RECHARGE, now);
+        if (cfg_.recharge_log_s) {
+          // Report now: a restart during the recharge log must not lose it.
+          set_avg();
+          reported_ = true;
+          io.finished(res_);
+          enter(Phase::RECHARGE, now);
+        }
         else { finish(v, res_.reason, io, in); return; }
       }
       break;

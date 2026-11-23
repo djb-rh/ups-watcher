@@ -415,6 +415,13 @@ void WebUi::begin() {
     bench_abort("aborted from the web UI");
     server.send(200, "text/plain", "aborting");
   });
+  server.on("/api/bench/defaults", HTTP_POST, []() {
+    if (!auth_ok()) return;
+    if (bench_active()) { server.send(409, "text/plain", "a bench test is running"); return; }
+    bench_default_config();
+    bench_reset();  // a finished run otherwise keeps showing its own settings
+    server.send(200, "text/plain", "defaults restored");
+  });
   server.on("/api/bench/clear", HTTP_POST, []() {
     if (!auth_ok()) return;
     if (bench_active()) { server.send(409, "text/plain", "a bench test is running"); return; }

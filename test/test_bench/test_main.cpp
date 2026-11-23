@@ -36,17 +36,32 @@ struct World : IO {
   bool done = false;
   Result res;
   int set_in_on = 0, set_in_off = 0;
+  // realistic plug: commands land late and the flip-back timer really fires
+  int cmd_lag_s = 0;
+  bool cmd_pending = false, cmd_on = true;
+  uint32_t cmd_at = 0, cmd_failsafe = 0, flip_at = 0;
+  int cuts = 0;                   // times wall power actually went off
+  void apply(bool on, uint32_t failsafe_s) {
+    if (in_on && !on) cuts++;
+    in_on = on;
+    flip_at = failsafe_s ? t + failsafe_s : 0;
+  }
 
   void set_plug(PlugId id, bool on, uint32_t failsafe_s) override {
-    if (id == PLUG_IN) { in_on = on; on ? set_in_on++ : set_in_off++; if (!on) last_failsafe = failsafe_s; }
+    if (id == PLUG_IN) { on ? set_in_on++ : set_in_off++; if (!on) last_failsafe = failsafe_s;
+      if (cmd_lag_s) { cmd_pending = true; cmd_on = on; cmd_failsafe = failsafe_s; cmd_at = t + cmd_lag_s; }
+      else apply(on, failsafe_s); }
     else out_relay = on;
   }
   void sample(const Sample& s) override { samples.push_back(s); }
   void event(const char* m) override { events.push_back(m); }
-  void finished(const Result& r) override { done = true; res = r; }
+  int n_finished = 0;
+  void finished(const Result& r) override { done = true; res = r; n_finished++; }
 
   void step() {
     t++;
+    if (cmd_pending && t >= cmd_at) { cmd_pending = false; apply(cmd_on, cmd_failsafe); }
+    if (flip_at && t >= flip_at) { bool to = !in_on; flip_at = 0; if (!to) cuts++; in_on = to; }
     if (in_on) {
       if (dead) {
         if (power_back_at < 0) power_back_at = t;
@@ -92,7 +107,7 @@ struct World : IO {
 
   // Runs until finished or the time limit; returns the final phase.
   Phase run(Sequencer& sq, uint32_t limit_s) {
-    for (uint32_t i = 0; i < limit_s && !done; ++i) { step(); sq.tick(snap(), *this); }
+    for (uint32_t i = 0; i < limit_s && sq.active(); ++i) { step(); sq.tick(snap(), *this); }
     return sq.phase();
   }
 };
@@ -134,6 +149,8 @@ void test_to_death_pass() {
   TEST_ASSERT_TRUE(has_event(w, "LOW BATTERY"));
   TEST_ASSERT_NOT_NULL(strstr(w.res.reason, "came back"));
   TEST_ASSERT_TRUE(w.samples.size() > 200);
+  TEST_ASSERT_EQUAL(1, w.n_finished);       // reported once, at the verdict
+  TEST_ASSERT_FLOAT_WITHIN(2.0f, 60.0f, w.res.avg_w);
 }
 
 void test_to_death_output_stays_off() {
@@ -226,6 +243,64 @@ void test_refusals_and_abort() {
   TEST_ASSERT_FALSE(sq.active());
 }
 
+// Abort while the "off" is still on its way to the plug: power must end up on.
+void test_abort_before_cut_lands() {
+  World w;
+  w.cmd_lag_s = 4;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TO_DEATH), w.snap(), w, why, sizeof why), why);
+  while (sq.phase() != Phase::CUT) { w.step(); sq.tick(w.snap(), w); }
+  TEST_ASSERT_TRUE(w.in_on);      // still on: the command has not landed
+  sq.abort("test");
+  for (int i = 0; i < 30; ++i) { w.step(); sq.tick(w.snap(), w); }
+  TEST_ASSERT_EQUAL(Verdict::ABORTED, w.res.verdict);
+  TEST_ASSERT_TRUE(w.in_on);
+}
+
+// A plug that only obeys after the test gave up must not be left off.
+void test_late_cut_after_error() {
+  World w;
+  w.cmd_lag_s = 40;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(quick_cfg(Mode::TIMED), w.snap(), w, why, sizeof why), why);
+  for (int i = 0; i < 200; ++i) { w.step(); sq.tick(w.snap(), w); }
+  TEST_ASSERT_TRUE(w.done);
+  TEST_ASSERT_TRUE(w.in_on);
+}
+
+// Timed run that dies near the end: the flip-back timer must outlast the rest
+// period, or power returns early and gets cut a second time.
+void test_failsafe_outlasts_rest() {
+  World w;
+  w.drain_per_s = 100.0f / 290;   // dies just before the 300 s are up
+  Config c = quick_cfg(Mode::TIMED);
+  c.rest_s = 600;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(c, w.snap(), w, why, sizeof why), why);
+  w.run(sq, 3000);
+  TEST_ASSERT_TRUE(w.done);
+  TEST_ASSERT_EQUAL(1, w.cuts);
+}
+
+// Someone presses the plug's button while the UPS is dead: leave it on.
+void test_manual_restore_respected() {
+  World w;
+  Config c = quick_cfg(Mode::TO_DEATH);
+  c.rest_s = 300;
+  Sequencer sq;
+  char why[96];
+  TEST_ASSERT_TRUE_MESSAGE(sq.start(c, w.snap(), w, why, sizeof why), why);
+  while (sq.phase() != Phase::RESTING) { w.step(); sq.tick(w.snap(), w); }
+  for (int i = 0; i < 20; ++i) { w.step(); sq.tick(w.snap(), w); }
+  w.in_on = true;
+  for (int i = 0; i < 60; ++i) { w.step(); sq.tick(w.snap(), w); }
+  TEST_ASSERT_EQUAL(1, w.cuts);
+  TEST_ASSERT_TRUE(w.in_on);
+}
+
 void test_formatting() {
   Result r;
   r.verdict = Verdict::FAIL;
@@ -255,6 +330,10 @@ int main(int, char**) {
   RUN_TEST(test_no_transfer);
   RUN_TEST(test_drops_at_once);
   RUN_TEST(test_refusals_and_abort);
+  RUN_TEST(test_abort_before_cut_lands);
+  RUN_TEST(test_late_cut_after_error);
+  RUN_TEST(test_failsafe_outlasts_rest);
+  RUN_TEST(test_manual_restore_respected);
   RUN_TEST(test_formatting);
   return UNITY_END();
 }

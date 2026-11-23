@@ -24,6 +24,16 @@ static void set_active_flag(bool on) {
   if (p.begin(NS, false)) { p.putBool("active", on); p.end(); }
 }
 
+// "owed": wall power may be off because of us. Set before a test can cut
+// anything, cleared only once the input plug has been seen on afterwards, so
+// a restart at any point in between still puts power back.
+static bool owed = false;
+static void set_owed(bool on) {
+  owed = on;
+  Preferences p;
+  if (p.begin(NS, false)) { p.putBool("owed", on); p.end(); }
+}
+
 static void append_result(const char* json) {
   // Keep the newest MAX_RESULTS lines.
   std::vector<String> lines;
@@ -119,15 +129,18 @@ void bench_begin() {
   bench_apply_hosts();
   Preferences p;
   bool was_active = false;
-  if (p.begin(NS, true)) { was_active = p.getBool("active", false); p.end(); }
+  if (p.begin(NS, true)) { was_active = p.getBool("active", false); owed = p.getBool("owed", false); p.end(); }
+  if ((was_active || owed) && !settings.bench_in.isEmpty()) {
+    owed = true;
+    shelly.command(0, true, 0);
+  }
   if (was_active) {
     // The Watcher restarted in the middle of a test. Put wall power back now
     // (the plug's own failsafe timer would do it eventually) and record it.
     events.add("Bench test interrupted by a Watcher restart; switching wall power back on");
-    if (!settings.bench_in.isEmpty()) shelly.command(0, true, 0);
     bench::Result r;
     r.verdict = bench::Verdict::ERROR;
-    snprintf(r.reason, sizeof r.reason, "interrupted: the Watcher restarted during the test (%s); wall power switched back on",
+    snprintf(r.reason, sizeof r.reason, "interrupted: the Watcher restarted during the test (%s); switching wall power back on",
              app.boot_kind.c_str());
     snprintf(r.summary, sizeof r.summary, "interrupted by a Watcher restart");
     File f = LittleFS.open(BENCH_META, "r");
@@ -146,7 +159,13 @@ void bench_begin() {
   }
 }
 
-void bench_task() { seq.tick(snapshot(), io); }
+void bench_task() {
+  seq.tick(snapshot(), io);
+  if (owed && !seq.active()) {
+    ShellyStatus s = shelly.status(0);
+    if (!s.configured || (s.reachable && s.on && !s.cmd_pending && millis() - s.seen_ms < 5000)) set_owed(false);
+  }
+}
 
 bool bench_active() { return seq.active(); }
 const char* bench_status_phase() { return bench::phase_name(seq.phase()); }
@@ -187,6 +206,7 @@ bool bench_start(const bench::Config& cfg, String& why) {
   // Validate before touching the files of the previous run.
   if (seq.active()) { why = "a test is already running"; return false; }
   char w[120] = "";
+  set_owed(true);  // cleared by bench_task if the start is refused
   io.fresh = true;  // the previous run's samples stay until this one really starts
   if (!seq.start(cfg, in, io, w, sizeof w)) { io.fresh = false; why = w; return false; }
   save_config(cfg);
@@ -206,12 +226,19 @@ bool bench_start(const bench::Config& cfg, String& why) {
 
 void bench_abort(const char* why) { seq.abort(why); }
 void bench_reset() { seq.reset(); }
+void bench_default_config() {
+  Preferences p;
+  if (!p.begin(NS, false)) return;
+  for (auto k : {"mode", "dur", "rest", "ret", "max", "rech", "samp", "minchg"}) p.remove(k);
+  p.end();
+}
 
 bool bench_set_plug(int idx, bool on, String& why) {
   if (seq.active()) { why = "a bench test is running"; return false; }
   ShellyStatus s = shelly.status(idx);
   if (!s.configured) { why = "that plug is not configured"; return false; }
-  shelly.command(idx, on, 0);
+  // A cut by hand gets a flip-back timer too.
+  shelly.command(idx, on, idx == 0 && !on ? BENCH_MANUAL_CUT_S : 0);
   events.add("Bench: %s plug switched %s from the web UI", idx ? "output" : "input", on ? "on" : "off");
   return true;
 }

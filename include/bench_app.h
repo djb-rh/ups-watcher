@@ -16,6 +16,8 @@ void bench_abort(const char* why);
 void bench_reset();                  // forget the finished run (after clearing results)
 bool bench_set_plug(int idx, bool on, String& why);
 bench::Config bench_saved_config();
+void bench_default_config();         // forget the saved test settings
+static constexpr uint32_t BENCH_MANUAL_CUT_S = 600;  // a manual cut restores itself after this
 void bench_status_json(JsonObject o);
 
 // Files on LittleFS (read by the web UI)

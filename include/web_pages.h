@@ -185,7 +185,7 @@ static const char PAGE_BENCH[] PROGMEM = R"HTML(<!doctype html><html><head><meta
 <main>
 <div class="warnbox"><b>Bench use only.</b> A test switches off the wall power to this UPS. Power the Watcher from a different outlet (not from this UPS),
 and remember NUT clients see a real power failure: an <code>upsmon</code> watching this UPS will shut its host down at low battery.
-While wall power is off the input plug runs a failsafe timer, so it switches itself back on even if the Watcher dies.</div>
+While wall power is off the input plug runs a failsafe timer, so it switches itself back on even if the Watcher dies. The timer is lost if the plug itself loses power, so set the input plug to power up ON in the Shelly app.</div>
 <div class="grid">
  <div class="card"><h2>Test</h2><div id="ph" class="big">…</div><div class="small" id="phsub"></div><div id="verd" style="margin-top:8px"></div>
   <div class="btns"><button id="abort" class="danger" onclick="abortTest()" style="display:none">Abort test</button></div><div class="small" id="msg" style="color:var(--warn)"></div></div>
@@ -207,7 +207,7 @@ While wall power is off the input plug runs a failsafe timer, so it switches its
   <div class="row"><div><label>Keep logging the recharge (min)</label><input name="recharge_min" id="recharge_min" type="number" min="0" step="1"></div>
    <div><label>Sample every (s)</label><input name="sample_s" id="sample_s" type="number" min="2" max="60" step="1"></div></div>
   <div class="row"><div><label>Minimum charge to start (%)</label><input name="min_charge" id="min_charge" type="number" min="0" max="100" step="1"></div><div></div></div>
-  <div class="btns"><input type="submit" id="startb" value="Start test"></div></form>
+  <div class="btns"><input type="submit" id="startb" value="Start test"><button type="button" class="sec" onclick="defs()">Defaults</button></div></form>
   <div class="small" style="margin-top:8px">Timed: a battery-health run. Compare the energy delivered and the voltage curve between runs at the same load.
   Until it dies: when it shuts down the Watcher waits the set time, restores wall power, and checks the UPS reappears on USB and powers the load plug again.</div></div>
  <div class="card"><h2>Plug addresses</h2><form onsubmit="savePlugs(event)">
@@ -232,7 +232,8 @@ function modeUi(){$('durw').style.visibility=$('mode').value=='timed'?'visible':
 async function post(url,body){var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body||''});var t=await r.text();$('msg').textContent=r.ok?'':t;return r.ok}
 async function startTest(e){e.preventDefault();if(!confirm('Switch off wall power to this UPS and start the test?'))return;await post('/api/bench/start',new URLSearchParams(new FormData($('f'))).toString());tick()}
 async function abortTest(){if(confirm('Abort the test and switch wall power back on?')){await post('/api/bench/abort');tick()}}
-async function plug(i,on){if(i==0&&!on&&!confirm('Cut wall power to the UPS by hand? It will run on battery until you switch it back on.'))return;await post('/api/bench/plug','id='+i+'&on='+on);setTimeout(tick,800)}
+async function plug(i,on){if(i==0&&!on&&!confirm('Cut wall power to the UPS by hand? The plug switches itself back on after 10 minutes.'))return;await post('/api/bench/plug','id='+i+'&on='+on);setTimeout(tick,800)}
+async function defs(){if(await post('/api/bench/defaults')){cfgLoaded=false;tick()}}
 async function clearRes(){if(confirm('Delete every stored bench result and the last run log?')){await post('/api/bench/clear');rows=[];loadResults();tick()}}
 async function savePlugs(e){e.preventDefault();await post('/api/bench/plugs',new URLSearchParams(new FormData(e.target)).toString());setTimeout(tick,1500)}
 function plugRow(name,p){if(!p.configured)return'<tr><td class="k">'+name+'</td><td class="small">not configured</td></tr>';

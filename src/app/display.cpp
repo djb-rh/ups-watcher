@@ -170,17 +170,19 @@ void Display::draw_overview(bool full) {
 
   // metrics row
   y += 46;
-  struct { const char* label; String val; } cells[3] = {
+  struct { String label; String val; } cells[3] = {
     {"Load", String(v("ups.load")) + "%"},
     {"Input", String(v("input.voltage")) + " V"},
     {"Batt V", String(v("battery.voltage")) + " V"},
   };
+  // The watt estimate goes on the small label line: next to the percentage in
+  // Font4 it ran past the 100 px cell and the Input cell drew over it.
   const char* nom = upsHid.state().get("ups.realpower.nominal");
-  if (nom && upsHid.state().has("ups.load")) cells[0].val += " ~" + String(atoi(nom) * atoi(v("ups.load")) / 100) + "W";
+  if (nom && upsHid.state().has("ups.load")) cells[0].label += "  ~" + String(atoi(nom) * atoi(v("ups.load")) / 100) + " W";
   for (int i = 0; i < 3; ++i) {
     int x = 6 + i * 106;
-    field(x, y, 100, cells[i].label, &fonts::Font2, C_MUT);
-    field(x, y + 16, 100, cells[i].val, &fonts::Font4, C_FG);
+    field(x, y, 100, fit(cells[i].label, 100, &fonts::Font2), &fonts::Font2, C_MUT);
+    field(x, y + 16, 100, fit(cells[i].val, 100, &fonts::Font4), &fonts::Font4, C_FG);
   }
   if (full) draw_footer("< Page", "Light", "Page >");
 }

@@ -20,6 +20,10 @@ old = "(trigger.from_state.state | default('')).split()"
 def has(flag, which): return f"{{{{ '{flag}' in {which} }}}}"
 def tmpl(t): return {"condition": "template", "value_template": t}
 cur_ob = "{{ 'OB' in states(trigger.entity_id).split() }}"
+W = "'Watcher on internal battery'"
+def alarm_text(which): return f"(trigger.{which}.state if trigger.{which} is not none and trigger.{which}.state not in ['unknown', 'unavailable'] else '')"
+alarm_new, alarm_old = alarm_text("to_state"), alarm_text("from_state")
+def ups_alarm(t): return f"{t} | regex_replace('Watcher on internal battery \\\\(\\\\d+%\\\\)', '') | trim"
 
 auto = {
   "id": "ups_watcher_alerts",
@@ -51,9 +55,18 @@ auto = {
      "sequence": [note("🔋 {{ name }}: replace battery", "The UPS says its battery needs replacing.", level="active")]},
     {"conditions": [{"condition": "trigger", "id": "status"}, tmpl(has("OVER", new)), tmpl("{{ 'OVER' not in " + old + " }}")],
      "sequence": [note("⚠️ {{ name }}: OVERLOAD", "Load {{ states('sensor.' ~ base ~ '_load') }}%. Unplug something.")]},
+    # The Watcher appends "Watcher on internal battery (N%)" to ups.alarm when
+    # its own 5 V is gone: it has a few minutes on its cell, then goes silent.
+    {"conditions": [{"condition": "trigger", "id": "alarm"}, tmpl(f"{{{{ {W} in {alarm_new} and {W} not in {alarm_old} }}}}")],
+     "sequence": [note("🔌 {{ name }}: Watcher on its own battery",
+                       "The UPS Watcher's USB-C power is off. Its little cell lasts a few minutes, then this UPS stops reporting. "
+                       "The UPS itself says {{ states('sensor.' ~ base ~ '_status_data') }}.")]},
+    {"conditions": [{"condition": "trigger", "id": "alarm"}, tmpl(f"{{{{ {W} in {alarm_old} and {W} not in {alarm_new} }}}}"),
+                    tmpl("{{ trigger.to_state is not none and trigger.to_state.state != 'unavailable' }}")],  # not just gone silent
+     "sequence": [note("🔌 {{ name }}: Watcher power back", "The UPS Watcher has 5 V again.", level="active")]},
+    # Any other alarm text (the UPS's own, or lost contact with it) that appears
     {"conditions": [{"condition": "trigger", "id": "alarm"},
-                    tmpl("{{ trigger.to_state.state not in ['unknown', 'unavailable', ''] }}"),
-                    tmpl("{{ trigger.from_state is none or trigger.from_state.state in ['unknown', 'unavailable', ''] }}")],
+                    tmpl(f"{{{{ ({ups_alarm(alarm_new)}) != '' and ({ups_alarm(alarm_old)}) == '' }}}}")],
      "sequence": [note("⚠️ {{ name }}", "{{ trigger.to_state.state }}")]},
     {"conditions": [{"condition": "trigger", "id": "offline"}],
      "sequence": [note("📡 {{ name }}: no data", "Nothing from its UPS Watcher for 5 minutes (Watcher offline, or Wi-Fi down).")]},

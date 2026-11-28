@@ -244,8 +244,9 @@ for what goes on top:
 
 ```bash
 # phone alerts: on battery (after 15 s, so self-tests stay quiet), power back,
-# low battery (critical), replace battery, overload, alarms (incl. the Watcher
-# losing its own power or the UPS), and a Watcher silent for 5 minutes
+# low battery (critical), replace battery, overload, other alarms (e.g. lost
+# contact with the UPS), the Watcher on its own battery and its power back,
+# and a Watcher silent for 5 minutes
 python3 homeassistant/make_automation.py mobile_app_your_phone e_shop_ups barnserver_ups
 # -> POST /api/config/automation/config/ups_watcher_alerts
 
@@ -256,6 +257,14 @@ python3 homeassistant/make_dashboard.py 'e_shop_ups=E-Shop UPS=e-shop-ups.exampl
 
 The arguments are the NUT device's entity prefix (`sensor.<prefix>_status_data`).
 Leave a bench tester out of both: its tests cut power on purpose.
+
+**The Watcher's own power** reaches Home Assistant through the UPS's alarm
+field: while the Core has no 5 V it appends `Watcher on internal battery (N%)`
+to `ups.alarm` (and `ALARM` to `ups.status`), so the alarms sensor carries it.
+The automation turns that into its own alert. The 110 mAh cell lasts only a
+few minutes, so expect the "no data" alert soon after unless power comes back.
+A Watcher that starts up with no 5 V logs `WATCHER STARTED ON ITS OWN BATTERY`
+(a power loss while running logs `WATCHER LOST 5V INPUT`).
 
 ## Web UI
 

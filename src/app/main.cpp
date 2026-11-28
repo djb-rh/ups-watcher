@@ -262,7 +262,16 @@ static void power_task() {
   app.core_batt = M5.Power.getBatteryLevel();
   app.core_full = r1 & 0x08;
   app.core_charging = (r0 & 0x08) && !app.core_full;
-  if (!app.ext_power_known) { app.ext_power_known = true; app.ext_power = ext; return; }
+  if (!app.ext_power_known) {
+    app.ext_power_known = true; app.ext_power = ext;
+    // Started with no 5 V: say so, or the log never shows why it later died
+    // (the change-of-state message below only fires on a transition).
+    if (!ext) {
+      app.power_lost_ms = now; app.power_lost_time = time(nullptr);
+      events.add("WATCHER STARTED ON ITS OWN BATTERY (%d%%) - no 5 V on USB-C / M-Bus", app.core_batt);
+    }
+    return;
+  }
   if (ext != app.ext_power) {
     app.ext_power = ext;
     if (!ext) {

@@ -634,6 +634,9 @@ void setup() {
 
   WiFi.onEvent(on_wifi_event);
   WiFi.persistent(false);
+  // Must come before the first WiFi.mode(): set later, the DHCP request goes
+  // out as "esp32-XXXXXX" and the router never learns the name.
+  WiFi.setHostname(app_host_label().c_str());
   WiFi.setSleep(false);
   if (settings.wifi_ssid.isEmpty()) {
     WiFi.mode(WIFI_AP);

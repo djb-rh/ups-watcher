@@ -4,6 +4,7 @@
 #include <M5Unified.h>
 #include <esp_system.h>
 #include <esp_mac.h>
+#include <esp_core_dump.h>
 #include <esp_attr.h>
 #include <esp_debug_helpers.h>
 #include <rom/rtc.h>
@@ -584,6 +585,21 @@ static void boot_forensics() {
     events.add("Boot %s: %s%s", UPSW_VERSION, why, warm && prev_up ? ("; prev uptime " + app_uptime_str(prev_up)).c_str() : "");
   }
   rtc_sd_tag = 0; rtc_our_reboot = 0;
+
+  // A panic (task watchdog included: CONFIG_ESP_TASK_WDT_PANIC) leaves an ELF
+  // core dump in the coredump partition. Say where it stopped; the whole dump
+  // is at GET /api/coredump (decode with esp-coredump and this build's ELF).
+  if (esp_core_dump_image_check() == ESP_OK) {
+    esp_core_dump_summary_t sm;
+    if (esp_core_dump_get_summary(&sm) == ESP_OK) {
+      String bt;
+      for (uint32_t i = 0; i < sm.exc_bt_info.depth && i < 8; ++i) { char b[12]; snprintf(b, sizeof b, " %08lx", (unsigned long)sm.exc_bt_info.bt[i]); bt += b; }
+      events.add("Crash dump stored: task '%s' PC %08lx", sm.exc_task, (unsigned long)sm.exc_pc);
+      events.add("Crash backtrace:%s", bt.c_str());
+    } else {
+      events.add("Crash dump stored (no summary); GET /api/coredump");
+    }
+  }
 }
 
 // ------------------------------------------------------------- setup / loop

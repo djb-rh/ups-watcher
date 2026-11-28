@@ -9,6 +9,8 @@
 #include "app.h"
 #include "web_pages.h"
 #include "bench_app.h"
+#include <esp_core_dump.h>
+#include <esp_partition.h>
 
 WebUi webUi;
 static WebServer server(80);
@@ -409,6 +411,30 @@ void WebUi::begin() {
     app_factory_reset();
   });
   server.on("/bench", HTTP_GET, []() { send_progmem("text/html", PAGE_BENCH); });
+  server.on("/api/coredump", HTTP_GET, []() {
+    size_t addr = 0, size = 0;
+    if (esp_core_dump_image_check() != ESP_OK || esp_core_dump_image_get(&addr, &size) != ESP_OK || !size) {
+      server.send(404, "text/plain", "no core dump stored");
+      return;
+    }
+    const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, NULL);
+    if (!part || addr < part->address) { server.send(500, "text/plain", "coredump partition not found"); return; }
+    server.setContentLength(size);
+    server.sendHeader("Content-Disposition", "attachment; filename=\"coredump.elf\"");
+    server.send(200, "application/octet-stream", "");
+    static uint8_t buf[1024];
+    for (size_t off = 0; off < size; off += sizeof buf) {
+      size_t n = size - off < sizeof buf ? size - off : sizeof buf;
+      if (esp_partition_read(part, addr - part->address + off, buf, n) != ESP_OK) break;
+      server.sendContent((const char*)buf, n);
+    }
+  });
+  server.on("/api/coredump", HTTP_DELETE, []() {
+    if (!auth_ok()) return;
+    esp_core_dump_image_erase();
+    events.add("Crash dump erased from the web UI");
+    server.send(200, "text/plain", "erased");
+  });
   server.on("/api/bench", HTTP_GET, handle_bench);
   server.on("/api/bench/samples", HTTP_GET, []() { stream_samples(server.arg("from").toInt(), false); });
   server.on("/api/bench/log.csv", HTTP_GET, []() { stream_samples(0, true); });

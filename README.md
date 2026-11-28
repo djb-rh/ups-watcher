@@ -267,6 +267,7 @@ Leave a bench tester out of both: its tests cut power on purpose.
 * `/bench` the bench tester (see above)
 * `/config` settings (Wi-Fi, NUT, display, time zone, simulator)
 * `/update` firmware upload
+* `/api/coredump` the ELF core dump a crash (or task watchdog) left in flash, if any; `DELETE` erases it. The boot event log names the task, PC and backtrace. Decode with `esp-coredump` and the matching `firmware.elf`.
 * JSON: `/api/status`, `/api/hid`, `/api/config`, `/api/events`, `/api/bench`
 
 Set a *Web UI password* in Settings to protect the configuration pages (user

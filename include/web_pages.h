@@ -54,7 +54,7 @@ document.getElementById('rt').textContent=fmtRt(v['battery.runtime']);document.g
 document.getElementById('load').textContent=v['ups.load']||'–';var nom=+v['ups.realpower.nominal'];document.getElementById('watts').textContent=(nom&&v['ups.load'])?'≈ '+Math.round(nom*v['ups.load']/100)+' W of '+nom+' W':'';
 document.getElementById('vin').textContent=v['input.voltage']||'–';document.getElementById('xfer').textContent=(v['input.transfer.low']?'transfer '+v['input.transfer.low']+'–'+v['input.transfer.high']+' V':'')+(v['input.transfer.reason']?' · last: '+v['input.transfer.reason']:'');
 var w=d.watcher;document.getElementById('wpow').textContent=w.ext_power_known?(w.ext_power?'external 5 V':'INTERNAL BATTERY '+w.core_batt+'%'):'unknown';
-document.getElementById('wnet').textContent=(w.ap_mode?'AP '+w.ap_ssid+' ':'')+(w.ip||'')+(w.rssi?' ('+w.rssi+' dBm)':'')+' · '+w.hostname+'.local';
+document.getElementById('wnet').textContent=(w.ap_mode?'AP '+w.ap_ssid+' ':'')+(w.ip||'')+(w.rssi?' ('+w.rssi+' dBm)':'')+' · '+(w.fqdn||w.hostname+'.local');
 document.getElementById('wnut').textContent='port 3493 · ups name "'+w.ups_name+'" · '+w.nut_clients+' client(s), '+w.nut_logins+' logged in';
 document.getElementById('wusb').textContent=w.usb_connected?('connected, '+w.polls+' polls, '+w.inputs+' input reports'):(w.sim?'SIMULATED UPS':'no UPS on USB');
 document.getElementById('wclk').textContent=w.time;document.getElementById('wup').textContent=fmtUp(w.uptime)+' · '+Math.round(w.heap/1024)+' KB free';
@@ -112,8 +112,8 @@ if(w.usb_connected)ul.innerHTML=badge(w.data_ok?'ok':'warn',w.data_ok?'UPS conne
 else if(w.sim)ul.innerHTML=badge('warn','simulated UPS');
 else ul.innerHTML=badge('bad','no UPS on USB')+(w.ups_lost_at?' lost '+at(w.ups_lost_at):'');
 document.getElementById('ulsub').textContent='last good read '+ago(w.ups_seen_s)+' · '+w.polls+' polls · every '+w.poll_s+' s';
-rows('tnet',[['Hostname',w.hostname+'.local'],['IP address',w.ip],['Gateway',w.gateway],['Netmask',w.netmask],['DNS',w.dns],['SSID',w.ssid],['BSSID',w.bssid],['Channel',w.channel],['Signal',w.rssi?w.rssi+' dBm':''],['MAC',w.mac],['Setup AP',w.ap_mode?w.ap_ssid+' (open), http://192.168.4.1':'off']]);
-rows('tnut',[['Address',(w.hostname+'.local:3493')],['UPS name',w.ups_name],['Auth',w.nut_auth?'user/password required for LOGIN, SET and INSTCMD':'none configured'],['Clients',w.nut_clients+' connected, '+w.nut_logins+' logged in'],['From',(w.nut_addrs||[]).join(', ')],['Data',d.stale?badge('bad','STALE'):badge('ok','fresh')+' '+Object.keys(v).length+' variables'],['ups.status',v['ups.status']||''],['mDNS','_nut._tcp, _http._tcp']]);
+rows('tnet',[['Hostname',w.fqdn||w.hostname+'.local'],['mDNS name',w.hostname+'.local'],['IP address',w.ip],['Gateway',w.gateway],['Netmask',w.netmask],['DNS',w.dns],['SSID',w.ssid],['BSSID',w.bssid],['Channel',w.channel],['Signal',w.rssi?w.rssi+' dBm':''],['MAC',w.mac],['Setup AP',w.ap_mode?w.ap_ssid+' (open), http://192.168.4.1':'off']]);
+rows('tnut',[['Address',(w.fqdn||w.hostname+'.local')+':3493'],['UPS name',w.ups_name],['Auth',w.nut_auth?'user/password required for LOGIN, SET and INSTCMD':'none configured'],['Clients',w.nut_clients+' connected, '+w.nut_logins+' logged in'],['From',(w.nut_addrs||[]).join(', ')],['Data',d.stale?badge('bad','STALE'):badge('ok','fresh')+' '+Object.keys(v).length+' variables'],['ups.status',v['ups.status']||''],['mDNS','_nut._tcp, _http._tcp']]);
 rows('tusb',[['MAX3421E','CS G'+w.cs_pin+', INT G'+w.int_pin],['Device',w.usb_connected?w.usb_id+' '+(w.usb_mfr||'')+' '+(w.usb_product||''):'none'],['Serial',w.usb_serial],['Descriptor',w.usb_desc_len?w.usb_desc_len+' bytes, '+w.usb_reports+' reports polled':''],['Connected for',w.usb_connected?fmtUp(w.usb_mounted_s):''],['Feature polls',w.polls],['Input reports',w.inputs],['Simulator',w.sim?'ON':'off']]);
 rows('tsys',[['Firmware',w.version+' (built '+w.build+')'],['Chip',w.chip],['Flash',kb(w.flash)],['SDK',w.sdk],['Uptime',fmtUp(w.uptime)],['Last reset',w.reset],['IP5306 SYS_CTL',w.ip5306],['Clock',w.clock_set?w.time:badge('warn','not set')+' NTP '+w.ntp],['Time zone',w.tz],['Heap',kb(w.heap)+' free, min '+kb(w.min_heap)+', largest block '+kb(w.max_block)],['Event log',w.events_n+' entries, '+kb(w.fs_used)+' of '+kb(w.fs_total)+' flash']]);
 document.getElementById('events').textContent=(d.events||[]).join('\n');
@@ -130,7 +130,7 @@ static const char PAGE_CONFIG[] PROGMEM = R"HTML(<!doctype html><html><head><met
 <div class="btns"><button type="button" class="sec" onclick="scan()">Scan</button><span class="small" id="scanres"></span></div>
 <div id="nets" class="btns"></div>
 <label>Password</label><input name="wifi_pass" type="password" placeholder="(unchanged)">
-<label>Hostname (mDNS name)</label><input name="hostname"></div>
+<label>Hostname (mDNS name, or a full DNS name such as ups.example.com)</label><input name="hostname"></div>
 <div class="card" style="margin-top:14px"><h2>NUT server</h2>
 <div class="row"><div><label>UPS name (as in upsc name@host)</label><input name="ups_name"></div><div><label>Description</label><input name="ups_desc"></div></div>
 <div class="row"><div><label>Username (blank = open)</label><input name="nut_user"></div><div><label>Password</label><input name="nut_pass" type="password" placeholder="(unchanged)"></div></div>

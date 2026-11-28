@@ -56,10 +56,12 @@ void Display::next_page() { wake(); page_ = (page_ + 1) % 4; notice_until_ = 0; 
 void Display::prev_page() { wake(); page_ = (page_ + 3) % 4; notice_until_ = 0; notice_sticky_ = false; }
 
 
+static String fit(String s, int w, const lgfx::IFont* font);
+
 void Display::draw_header(bool full) {
   String right;
   if (app.ap_mode) right = "AP " + app.ap_ssid;
-  else if (app.sta_connected) right = app_ip();
+  else if (app.sta_connected) right = app_host_name();  // the IP is on the Watcher page
   else right = "no wifi";
   String left = v("ups.model", upsHid.connected() ? "UPS" : (app.sim_active ? "SIMULATED UPS" : "No UPS"));
   String hdr = left + "|" + right;
@@ -68,6 +70,8 @@ void Display::draw_header(bool full) {
   M5.Display.fillRect(0, 0, W, HDR, 0x10A2);
   M5.Display.setTextColor(C_FG, 0x10A2);
   M5.Display.setFont(&fonts::Font2);
+  // A full DNS name is long: the model gives way, never the name.
+  left = fit(left, W - 8 - 10 - M5.Display.textWidth(right), &fonts::Font2);
   M5.Display.setTextDatum(textdatum_t::middle_left);
   M5.Display.drawString(left, 4, HDR / 2);
   M5.Display.setTextDatum(textdatum_t::middle_right);
@@ -297,7 +301,7 @@ void Display::draw_watcher(bool full) {
   if (app.power_lost_time > 1600000000) ver += "   5V lost " + clock_str(app.power_lost_time);
   String rows[][2] = {
     {"Wi-Fi", wifi},
-    {"IP", app_ip() + "  " + settings.hostname + ".local"},
+    {"IP", app_ip()},
     {"NUT", "port 3493 '" + settings.ups_name + "'  " + String(nutServer.client_count()) + " clients, " + nutServer.login_count() + " logged in"},
     {"USB", usb},
     {"UPS seen", seen},

@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <M5Unified.h>
 #include <esp_system.h>
+#include <esp_mac.h>
 #include <esp_attr.h>
 #include <esp_debug_helpers.h>
 #include <rom/rtc.h>
@@ -11,6 +12,7 @@
 #include <ESPmDNS.h>
 #include <SPI.h>
 #include <time.h>
+#include <ArduinoJson.h>
 #include "app.h"
 #include "web_ui.h"
 #include "display.h"
@@ -33,6 +35,27 @@ String app_ip() {
   if (app.sta_connected) return WiFi.localIP().toString();
   if (app.ap_mode) return WiFi.softAPIP().toString();
   return "";
+}
+
+// The station MAC from eFuse: WiFi.macAddress() is all zeros until the
+// station interface has been started (fresh units sit in AP-only mode).
+String app_mac() {
+  uint8_t m[6];
+  esp_read_mac(m, ESP_MAC_WIFI_STA);
+  char b[18];
+  snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  return String(b);
+}
+
+String app_host_label() {
+  String h = settings.hostname;
+  int dot = h.indexOf('.');
+  if (dot > 0) h = h.substring(0, dot);
+  return h.isEmpty() ? String("ups-watcher") : h;
+}
+
+String app_host_name() {
+  return settings.hostname.indexOf('.') > 0 ? settings.hostname : app_host_label() + ".local";
 }
 
 String app_uptime_str(uint32_t s) {
@@ -140,7 +163,7 @@ static int find_max3421_cs() {
 static void start_ap() {
   if (app.ap_mode) return;
   uint8_t mac[6];
-  WiFi.macAddress(mac);
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
   char ssid[32];
   snprintf(ssid, sizeof ssid, "UPS-Watcher-%02X%02X", mac[4], mac[5]);
   app.ap_ssid = ssid;
@@ -163,7 +186,7 @@ static void stop_ap() {
 
 static void start_sta() {
   if (settings.wifi_ssid.isEmpty()) return;
-  WiFi.setHostname(settings.hostname.c_str());
+  WiFi.setHostname(app_host_label().c_str());
   // The SSID here is served by several APs at very different strengths. The
   // Arduino default is a fast scan that joins the first AP answering on the
   // lowest channel, which was the marginal one, and the join then failed or
@@ -195,7 +218,7 @@ static void wifi_task() {
   if (app.sta_connected) {
     if (!mdns_up) {
       MDNS.end();
-      if (MDNS.begin(settings.hostname.c_str())) {
+      if (MDNS.begin(app_host_label().c_str())) {
         MDNS.addService("nut", "tcp", 3493);
         MDNS.addService("http", "tcp", 80);
         mdns_up = true;
@@ -383,6 +406,60 @@ static void sim_task() {
   st.set_int("ups.load", load);
   st.set("ups.status", status, ups::F_STRING);
   st.set_stale(false);
+}
+
+// ------------------------------------------------------------- USB serial setup
+//
+// tools/provision.py sets up a unit over its USB cable: one line
+//   UPSW-SET {"wifi_ssid":..,"wifi_pass":..,"hostname":..,"ups_name":..}
+// applies the given keys, saves and reboots; "UPSW-INFO" reports the unit.
+// Whoever holds the cable owns the device anyway, so there is no password.
+static void serial_setup_task() {
+  static String line;
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == '\r') continue;
+    if (c != '\n') { if (line.length() < 512) line += c; continue; }
+    String l = line;
+    line = "";
+    l.trim();
+    if (l == "UPSW-INFO") {
+      JsonDocument d;
+      d["version"] = UPSW_VERSION;
+      d["mac"] = app_mac();
+      d["hostname"] = settings.hostname;
+      d["ssid"] = settings.wifi_ssid;
+      d["connected"] = app.sta_connected;
+      d["ip"] = app_ip();
+      d["ups"] = upsHid.connected() ? upsHid.product() : "";
+      Serial.print("UPSW-INFO ");
+      serializeJson(d, Serial);
+      Serial.print("\r\n");
+    } else if (l.startsWith("UPSW-SET ")) {
+      JsonDocument d;
+      if (deserializeJson(d, l.substring(9))) { Serial.print("UPSW-ERR bad JSON\r\n"); continue; }
+      String changed;
+      auto take = [&](const char* k, String& dst) {
+        if (!d[k].is<const char*>()) return;
+        String v = d[k].as<const char*>();
+        v.trim();
+        if (v.isEmpty() && strcmp(k, "wifi_pass") != 0) return;
+        dst = v;
+        changed += changed.length() ? "," : "";
+        changed += k;
+      };
+      take("wifi_ssid", settings.wifi_ssid);
+      take("wifi_pass", settings.wifi_pass);
+      take("hostname", settings.hostname);
+      take("ups_name", settings.ups_name);
+      take("ups_desc", settings.ups_desc);
+      if (!changed.length()) { Serial.print("UPSW-ERR nothing to set\r\n"); continue; }
+      settings.save();
+      events.add("Settings set over USB serial (%s), rebooting", changed.c_str());
+      Serial.printf("UPSW-OK %s\r\n", changed.c_str());
+      app_request_reboot(500);
+    }
+  }
 }
 
 // ------------------------------------------------------------- buttons
@@ -580,6 +657,7 @@ void loop() {
   ups_task();
   sim_task();
   bench_task();
+  serial_setup_task();
 
   nut::Config cfg;
   cfg.ups_name = settings.ups_name.c_str();

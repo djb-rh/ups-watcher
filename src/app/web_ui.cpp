@@ -39,7 +39,8 @@ static void handle_status() {
   doc["stale"] = st.stale();
   JsonObject w = doc["watcher"].to<JsonObject>();
   w["version"] = UPSW_VERSION;
-  w["hostname"] = settings.hostname;
+  w["hostname"] = app_host_label();
+  w["fqdn"] = app_host_name();
   w["ups_name"] = settings.ups_name;
   w["ip"] = app_ip();
   w["rssi"] = app.sta_connected ? WiFi.RSSI() : 0;
@@ -60,7 +61,7 @@ static void handle_status() {
     w["netmask"] = WiFi.subnetMask().toString();
     w["dns"] = WiFi.dnsIP().toString();
   } else if (!app.ap_mode) w["ssid"] = settings.wifi_ssid;
-  w["mac"] = WiFi.macAddress();
+  w["mac"] = app_mac();
   w["cs_pin"] = upsHid.cs_pin();
   w["int_pin"] = upsHid.int_pin();
   if (upsHid.connected()) {
@@ -350,7 +351,7 @@ static bool captive_redirect() {
   if (!webUi.captive()) return false;
   String host = server.hostHeader();
   String ip = WiFi.softAPIP().toString();
-  if (host == ip || host == settings.hostname + ".local") return false;
+  if (host == ip || host == app_host_name() || host == app_host_label() + ".local") return false;
   server.sendHeader("Location", "http://" + ip + "/config", true);
   server.send(302, "text/plain", "");
   return true;

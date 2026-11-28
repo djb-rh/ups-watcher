@@ -84,6 +84,23 @@ clock, version). Holding **A + C** for 6 seconds forgets
 the Wi-Fi settings and reopens the setup AP. Alarms (on battery, low battery,
 UPS lost, Watcher on its own battery) wake the screen.
 
+**Setting up over USB instead** (no phone needed): with the Core on a USB
+cable,
+
+```bash
+~/.platformio/penv/bin/python tools/provision.py --port /dev/cu.usbserial-XXXX \
+    --ssid YourWiFi --hostname e-shop-ups.example.com
+```
+
+asks for the Wi-Fi password at a hidden prompt, sends it only to the device,
+waits for it to join and prints its IP and MAC. `--info` just reports the
+unit. The hostname may be a plain name (`ups-watcher`, reached as
+`ups-watcher.local`) or a full DNS name: then its first label is the DHCP and
+mDNS name and the full name is what the screen header and web UI show (you
+create the DNS record yourself). The screen header shows the name; the
+Watcher page shows the IP.
+
+
 ## NUT clients
 
 * **Home Assistant**: Settings → Integrations → *Network UPS Tools*, host

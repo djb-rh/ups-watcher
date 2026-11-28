@@ -236,6 +236,27 @@ API: `GET /api/bench` (state, plugs, current result), `GET /api/bench/samples?fr
 for a UPS without one, and `name`). The sequencer is `src/common/bench.cpp`
 (plain C++, covered by `test/test_bench`), the plug client `src/app/shelly.cpp`.
 
+## Home Assistant
+
+Add each Watcher with Home Assistant's **Network UPS Tools** integration
+(host = the Watcher's name, port 3493). `homeassistant/` has two generators
+for what goes on top:
+
+```bash
+# phone alerts: on battery (after 15 s, so self-tests stay quiet), power back,
+# low battery (critical), replace battery, overload, alarms (incl. the Watcher
+# losing its own power or the UPS), and a Watcher silent for 5 minutes
+python3 homeassistant/make_automation.py mobile_app_your_phone e_shop_ups barnserver_ups
+# -> POST /api/config/automation/config/ups_watcher_alerts
+
+# dashboard: one section per UPS
+python3 homeassistant/make_dashboard.py 'e_shop_ups=E-Shop UPS=e-shop-ups.example.com'
+# -> websocket lovelace/config/save
+```
+
+The arguments are the NUT device's entity prefix (`sensor.<prefix>_status_data`).
+Leave a bench tester out of both: its tests cut power on purpose.
+
 ## Web UI
 
 * `/` live status, all NUT variables, recent events, beeper / self-test buttons

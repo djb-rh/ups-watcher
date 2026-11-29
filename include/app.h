@@ -35,10 +35,10 @@ const char* app_sim_mode();
 void app_wifi_reconfigure();          // after settings changed
 String app_ip();
 String app_mac();                     // station MAC, valid before Wi-Fi starts
-// settings.hostname may be a full DNS name ("e-shop-ups.donniebarnes.com"):
+// settings.hostname may be a full DNS name ("e-shop-ups.example.com"):
 // the first label goes to DHCP and mDNS, the whole name is what people see.
 String app_host_label();              // "e-shop-ups"
-String app_host_name();               // "e-shop-ups.donniebarnes.com", or "ups-watcher.local"
+String app_host_name();               // "e-shop-ups.example.com", or "ups-watcher.local"
 String app_uptime_str(uint32_t secs);
 String app_now_str();
 const char* app_reset_reason();

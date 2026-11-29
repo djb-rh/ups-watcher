@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prints the Lovelace config for the UPS dashboard. Usage:
   make_dashboard.py prefix=Title=host [prefix=Title=host ...]
-e.g. e_shop_ups="E-Shop UPS"=e-shop-ups.donniebarnes.com  (prefix = NUT entity prefix)."""
+e.g. e_shop_ups="E-Shop UPS"=e-shop-ups.example.com  (prefix = NUT entity prefix)."""
 import json, sys
 
 def section(prefix, title, host):

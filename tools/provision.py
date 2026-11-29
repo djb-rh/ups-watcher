@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Set up a UPS Watcher over its USB cable: Wi-Fi, hostname, NUT UPS name.
 
-  tools/provision.py --port /dev/cu.usbserial-XXXX --ssid Compound \\
-      --hostname e-shop-ups.donniebarnes.com [--ups-name ups]
+  tools/provision.py --port /dev/cu.usbserial-XXXX --ssid MyWiFi \\
+      --hostname e-shop-ups.example.com [--ups-name ups]
 
 The Wi-Fi password is asked for at a hidden prompt and goes only to the
 device. --info just prints what the unit reports. Needs pyserial (it comes

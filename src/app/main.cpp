@@ -14,6 +14,7 @@
 #include <SPI.h>
 #include <time.h>
 #include <ArduinoJson.h>
+#include "env_unit.h"
 #include "app.h"
 #include "web_ui.h"
 #include "display.h"
@@ -256,8 +257,11 @@ static void power_task() {
   if (M5.Power.getType() != m5::Power_Class::pmic_ip5306) { app.ext_power_known = false; return; }
   // IP5306 REG_READ0 bit3: charging, REG_READ1 bit3: charge complete. Either
   // means 5 V is present on the input.
-  uint8_t r0 = M5.In_I2C.readRegister8(0x75, 0x70, 400000);
-  uint8_t r1 = M5.In_I2C.readRegister8(0x75, 0x71, 400000);
+  // A failed read used to come back as 0 = "no 5 V". The bus is shared with
+  // the Grove port, so a sensor being plugged in can upset a transfer: skip
+  // failed reads, and believe a change only on two samples in a row.
+  uint8_t r0 = 0, r1 = 0;
+  if (!M5.In_I2C.readRegister(0x75, 0x70, &r0, 1, 400000) || !M5.In_I2C.readRegister(0x75, 0x71, &r1, 1, 400000)) return;
   bool ext = (r0 & 0x08) || (r1 & 0x08);
   app.core_batt = M5.Power.getBatteryLevel();
   app.core_full = r1 & 0x08;
@@ -272,6 +276,9 @@ static void power_task() {
     }
     return;
   }
+  static uint8_t differ = 0;
+  if (ext != app.ext_power && ++differ < 2) return;
+  differ = 0;
   if (ext != app.ext_power) {
     app.ext_power = ext;
     if (!ext) {
@@ -350,6 +357,13 @@ static void ups_task() {
                                      : app.core_full ? "full" : app.core_charging ? "charging" : "idle", ups::F_STRING);
     st.set_int("watcher.uptime", (millis() - app.boot_ms) / 1000);
     if (upsHid.last_ok_ms()) st.set_int("watcher.ups.lastseen", (millis() - upsHid.last_ok_ms()) / 1000);
+    if (env_present()) {
+      st.set_num("ambient.temperature", env_temp_c(), 1);
+      st.set_num("ambient.humidity", env_rh(), 1);
+    } else if (st.get("ambient.temperature")) {
+      st.remove("ambient.temperature");
+      st.remove("ambient.humidity");
+    }
     static bool last_ext = true;
     if (app.ext_power_known && app.ext_power != last_ext) { last_ext = app.ext_power; refresh_alarm_text(); }
   }
@@ -681,6 +695,7 @@ void loop() {
   upsHid.task();
   wifi_task();
   power_task();
+  env_task();
   heartbeat_task();
   ups_task();
   sim_task();

@@ -15,7 +15,8 @@ void State::clear() {
 void State::clear_device() {
   for (int i = 0; i < MAX_VARS; ++i) {
     const char* n = vars_[i].name;
-    if (strncmp(n, "driver.", 7) == 0 || strncmp(n, "watcher.", 8) == 0 || strcmp(n, "device.type") == 0) continue;
+    if (strncmp(n, "driver.", 7) == 0 || strncmp(n, "watcher.", 8) == 0 || strncmp(n, "ambient.", 8) == 0 ||
+        strcmp(n, "device.type") == 0) continue;
     vars_[i].used = false;
   }
   n_cmds_ = 0;
@@ -132,6 +133,8 @@ static const Desc kVarDesc[] = {
   {"input.sensitivity", "Input power sensitivity"}, {"input.frequency", "Input line frequency (Hz)"},
   {"output.voltage", "Output voltage (V)"}, {"output.voltage.nominal", "Nominal output voltage (V)"},
   {"output.frequency", "Output frequency (Hz)"}, {"output.current", "Output current (A)"},
+  {"ambient.temperature", "Ambient temperature (degrees C)"},
+  {"ambient.humidity", "Ambient relative humidity (percent)"},
   {"watcher.power", "UPS Watcher power source (external or battery)"},
   {"watcher.battery.charge", "UPS Watcher internal battery (percent)"},
   {"watcher.battery.status", "UPS Watcher internal battery: charging, full, discharging"},

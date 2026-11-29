@@ -32,7 +32,7 @@ static const char PAGE_INDEX[] PROGMEM = R"HTML(<!doctype html><html><head><meta
  <div class="card"><h2>Input</h2><div class="big"><span id="vin">–</span> V</div><div class="small" id="xfer"></div></div>
 </div>
 <div class="grid" style="margin-top:14px">
- <div class="card"><h2>Watcher <a class="small" href="/watcher">details →</a></h2><table><tr><td class="k">Power</td><td id="wpow"></td></tr><tr><td class="k">Network</td><td id="wnet"></td></tr><tr><td class="k">NUT</td><td id="wnut"></td></tr><tr><td class="k">USB</td><td id="wusb"></td></tr><tr><td class="k">Clock</td><td id="wclk"></td></tr><tr><td class="k">Uptime</td><td id="wup"></td></tr></table>
+ <div class="card"><h2>Watcher <a class="small" href="/watcher">details →</a></h2><table><tr><td class="k">Power</td><td id="wpow"></td></tr><tr id="wenvr" style="display:none"><td class="k">Room</td><td id="wenv"></td></tr><tr><td class="k">Network</td><td id="wnet"></td></tr><tr><td class="k">NUT</td><td id="wnut"></td></tr><tr><td class="k">USB</td><td id="wusb"></td></tr><tr><td class="k">Clock</td><td id="wclk"></td></tr><tr><td class="k">Uptime</td><td id="wup"></td></tr></table>
   <div class="btns"><button class="sec" onclick="cmd('beeper.mute')">Mute beeper</button><button class="sec" onclick="cmd('beeper.enable')">Beeper on</button><button class="sec" onclick="cmd('beeper.disable')">Beeper off</button><button class="sec" onclick="cmd('test.battery.start.quick')">Quick self-test</button></div>
   <div class="small" id="cmdres"></div></div>
  <div class="card"><h2>Recent events</h2><div class="ev" id="events">…</div></div>
@@ -41,6 +41,7 @@ static const char PAGE_INDEX[] PROGMEM = R"HTML(<!doctype html><html><head><meta
 </main>
 <script>
 function fmtRt(s){s=+s;if(!(s>=0))return'–';var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+'h '+m+'m':m+'m '+(s%60)+'s'}
+function envTxt(e){return (e.temp_c*9/5+32).toFixed(1)+' °F / '+e.temp_c.toFixed(1)+' °C · '+Math.round(e.rh)+'% RH'}
 function fmtUp(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?d+'d ':'')+h+'h '+m+'m'}
 function cls(st){if(!st)return'mut';if(/OFF|LB|ALARM/.test(st))return'bad';if(/OB/.test(st))return'warn';if(/OL/.test(st))return'ok';return'mut'}
 function words(st){if(!st)return'No data';var w=[];if(/OL/.test(st))w.push('Online');if(/OB/.test(st))w.push('On battery');if(/LB/.test(st))w.push('LOW BATTERY');if(/OFF/.test(st))w.push('UPS lost');if(/CHRG/.test(st))w.push('charging');if(/DISCHRG/.test(st))w.push('discharging');if(/RB/.test(st))w.push('replace battery');if(/OVER/.test(st))w.push('overload');return w.join(', ')||st}
@@ -54,6 +55,7 @@ document.getElementById('rt').textContent=fmtRt(v['battery.runtime']);document.g
 document.getElementById('load').textContent=v['ups.load']||'–';var nom=+v['ups.realpower.nominal'];document.getElementById('watts').textContent=(nom&&v['ups.load'])?'≈ '+Math.round(nom*v['ups.load']/100)+' W of '+nom+' W':'';
 document.getElementById('vin').textContent=v['input.voltage']||'–';document.getElementById('xfer').textContent=(v['input.transfer.low']?'transfer '+v['input.transfer.low']+'–'+v['input.transfer.high']+' V':'')+(v['input.transfer.reason']?' · last: '+v['input.transfer.reason']:'');
 var w=d.watcher;document.getElementById('wpow').textContent=w.ext_power_known?(w.ext_power?'external 5 V':'INTERNAL BATTERY '+w.core_batt+'%'):'unknown';
+document.getElementById('wenvr').style.display=w.env?'':'none';if(w.env)document.getElementById('wenv').textContent=envTxt(w.env);
 document.getElementById('wnet').textContent=(w.ap_mode?'AP '+w.ap_ssid+' ':'')+(w.ip||'')+(w.rssi?' ('+w.rssi+' dBm)':'')+' · '+(w.fqdn||w.hostname+'.local');
 document.getElementById('wnut').textContent='port 3493 · ups name "'+w.ups_name+'" · '+w.nut_clients+' client(s), '+w.nut_logins+' logged in';
 document.getElementById('wusb').textContent=w.usb_connected?('connected, '+w.polls+' polls, '+w.inputs+' input reports'):(w.sim?'SIMULATED UPS':'no UPS on USB');
@@ -70,6 +72,7 @@ static const char PAGE_WATCHER[] PROGMEM = R"HTML(<!doctype html><html><head><me
 <main>
 <div class="grid">
  <div class="card"><h2>Power</h2><div id="pw" class="big">…</div><div class="small" id="pwsub"></div><div class="small" id="pwlost" style="color:var(--warn)"></div><div class="btns"><button type="button" class="danger" onclick="poff()">Power off</button><span class="small" id="poffres"></span></div></div>
+ <div class="card" id="envcard" style="display:none"><h2>Room</h2><div class="big" id="envv">–</div><div class="small" id="envsub"></div></div>
  <div class="card"><h2>Internal battery</h2><div class="big"><span id="bt">–</span></div><div class="bar"><i id="btbar" style="width:0"></i></div><div class="small" id="btsub"></div></div>
  <div class="card"><h2>Wi-Fi</h2><div id="wf" class="big">…</div><div class="small" id="wfsub"></div></div>
  <div class="card"><h2>UPS link</h2><div id="ul" class="big">…</div><div class="small" id="ulsub"></div></div>
@@ -83,6 +86,7 @@ static const char PAGE_WATCHER[] PROGMEM = R"HTML(<!doctype html><html><head><me
 <div class="card" style="margin-top:14px"><h2>Recent events</h2><div class="ev" id="events">…</div></div>
 </main>
 <script>
+function envTxt(e){return (e.temp_c*9/5+32).toFixed(1)+' °F / '+e.temp_c.toFixed(1)+' °C · '+Math.round(e.rh)+'% RH'}
 function fmtUp(s){s=+s;var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?d+'d ':'')+h+'h '+m+'m '+(s%60)+'s'}
 function ago(s){if(s<0||s==null)return'never';return s<60?s+' s ago':s<3600?Math.floor(s/60)+' m '+(s%60)+' s ago':fmtUp(s)+' ago'}
 function kb(b){return Math.round(b/1024)+' KB'}
@@ -101,6 +105,7 @@ var b=w.core_batt,bt=document.getElementById('bt'),state='';
 if(!w.ext_power_known||b<0){bt.textContent='?';}
 else{var txt=w.core_full?'Full':b+'%';state=w.core_full?'full':w.core_charging?'charging':w.ext_power?(b==0?'not charging: battery switch off or no cell?':'idle'):'discharging';bt.innerHTML=txt+' <span class="small">'+state+'</span>';}
 var pct=w.core_full?100:(b>0?b:0);var bar=document.getElementById('btbar');bar.style.width=pct+'%';bar.style.background=pct>50?'var(--ok)':pct>25?'var(--warn)':'var(--bad)';
+document.getElementById('envcard').style.display=w.env?'':'none';if(w.env){document.getElementById('envv').textContent=envTxt(w.env);document.getElementById('envsub').textContent=w.env.model+' on Grove Port A. Reported to NUT as ambient.temperature / ambient.humidity. Keep it on its cable away from the Core, which runs warm.';}
 document.getElementById('btsub').textContent='IP5306 reports in 25 % steps. '+(w.ext_power_known?(w.core_charging?'Charging from the 5 V input.':w.core_full?'Charger finished.':''):'');
 var wf=document.getElementById('wf');
 if(w.ap_mode)wf.innerHTML=badge('warn','setup hotspot')+' '+w.ap_ssid;

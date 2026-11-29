@@ -6,6 +6,7 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <esp_system.h>
+#include "env_unit.h"
 #include "app.h"
 #include "web_pages.h"
 #include "bench_app.h"
@@ -55,6 +56,12 @@ static void handle_status() {
   w["core_full"] = app.core_full;
   w["power_lost_at"] = app.power_lost_time > 1600000000 ? (long long)app.power_lost_time : 0;
   w["power_lost_s"] = app.power_lost_ms ? (millis() - app.power_lost_ms) / 1000 : 0;
+  if (env_present()) {
+    JsonObject e = w["env"].to<JsonObject>();
+    e["model"] = env_model();
+    e["temp_c"] = roundf(env_temp_c() * 10) / 10;
+    e["rh"] = roundf(env_rh() * 10) / 10;
+  }
   if (app.sta_connected) {
     w["ssid"] = WiFi.SSID();
     w["bssid"] = WiFi.BSSIDstr();

@@ -1,6 +1,7 @@
 #include "display.h"
 #include <M5Unified.h>
 #include <WiFi.h>
+#include "env_unit.h"
 #include "app.h"
 #include "ups_hid_map.h"
 
@@ -154,7 +155,9 @@ void Display::draw_overview(bool full) {
     line3 = "Watcher on its own battery " + String(app.core_batt) + "%";
     if (app.power_lost_ms) line3 += " for " + app_uptime_str((millis() - app.power_lost_ms) / 1000);
   }
-  field(6, y + 9, W - 6, fit(line3, W - 8, &fonts::Font2), &fonts::Font2, C_WARN, textdatum_t::middle_left);
+  uint16_t c3 = C_WARN;
+  if (!line3.length() && env_present()) { line3 = "Room " + env_summary(); c3 = C_MUT; }  // free line otherwise
+  field(6, y + 9, W - 6, fit(line3, W - 8, &fonts::Font2), &fonts::Font2, c3, textdatum_t::middle_left);
 
   // battery
   y += 22;
@@ -308,10 +311,11 @@ void Display::draw_watcher(bool full) {
     {"Uptime", app_uptime_str((millis() - app.boot_ms) / 1000) + "  " + String(ESP.getFreeHeap() / 1024) + " KB free"},
     {"Time", tm},
     {"Version", ver},
+    {"Room", env_present() ? String(env_model()) + "  " + env_summary() : "no sensor on Port A"},
   };
   int n = sizeof rows / sizeof rows[0];
   for (int i = 0; i < n; ++i) {
-    int yy = y + i * 18;
+    int yy = y + i * 17;  // 9 rows above the footer
     if (full) field(4, yy, 64, rows[i][0], &fonts::Font2, C_MUT);
     field(70, yy, W - 72, rows[i][1], &fonts::Font2, C_FG);
   }

@@ -33,6 +33,7 @@ alone for the device's own *Update* page.
 | M5Stack Core Basic (v2.6/2.7, 16 MB flash) | ESP32, 320x240 LCD, 3 buttons, 110 mAh internal battery, IP5306 PMIC |
 | M5Stack USB Module v1.2 (M020-V12) | MAX3421E USB host on the M-Bus SPI. **Set both DIP switches** (see below). The original module without switches is wired to G5/G35 and also works. |
 | APC UPS with a USB data port | Tested with a Back-UPS RS 700G (VID 051D, PID 0002). Any APC/HID Power Device class UPS should enumerate; unknown models still get the standard usages. |
+| Optional: M5Stack ENV III or ENV IV unit | Room temperature and humidity on Grove Port A (see below). |
 
 ### USB Module v1.2 DIP switches
 
@@ -45,6 +46,29 @@ Printed on the module PCB, next to the MAX3421 chip:
 
 With both switches **off** the module is electrically absent and the Watcher
 reports *USB Module not found*.
+
+### Room sensor (optional)
+
+Plug an **ENV III** (SHT30) or **ENV IV** (SHT40) unit into the red Grove
+**Port A**. The Watcher finds it at start-up, or within about 5 seconds of
+being plugged in later (no reboot needed), and forgets it about 15 seconds
+after it is unplugged. The event log records both. While it answers:
+
+- NUT serves `ambient.temperature` (degrees C) and `ambient.humidity` (%RH),
+  the standard NUT names, so Home Assistant's NUT integration shows them as
+  *Ambient temperature* and *Ambient humidity*. HA reads the list of
+  variables only when the integration loads, so after adding a sensor to a
+  Watcher that is already in HA, reload its NUT entry (Settings > Devices &
+  services > Network UPS Tools > the entry's menu > Reload).
+- The screen shows `Room 72.3 F / 22.4 C  45% RH` under the status line
+  (when the Watcher is not on its own battery) and on the Watcher page; the
+  web pages show it too.
+
+Only the temperature/humidity chip is read; the pressure chip is ignored.
+The Core runs warm (and so does a UPS), so keep the sensor at the end of its
+cable rather than stuck to the case. Port A on the Core Basic is the internal
+I2C bus (G21/G22), shared with the power chip; plugging in while running is
+fine.
 
 ### Speaker whine
 
